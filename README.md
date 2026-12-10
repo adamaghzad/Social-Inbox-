@@ -1,6 +1,6 @@
 # Social Inbox — Next.js
 
-> **🌐 En ligne : https://adamaghzad.github.io/Social-Inbox-/**
+> **🌐 En ligne (production) : https://social-inbox-phi.vercel.app**
 
 Interface complète de **Social Inbox** (boîte de validation unifiée Email / WhatsApp / Telegram / Facebook)
 en **Next.js (App Router) + React 19 + TypeScript**, sans backend : toutes les données vivent dans
