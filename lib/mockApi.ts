@@ -395,6 +395,19 @@ export const mockApi = {
     counts: { sure: 41, check: 22, rejected: 1185 }
   },
 
+  /* ------------------------------------------------------------ auth (démo) */
+  demoCreds: { email: "demo@atlas.ma", password: "inbox2026" },
+  async login(email: string, password: string): Promise<{ ok: boolean; error?: string }> {
+    await this._wait(950);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Adresse e-mail invalide." };
+    if (password.length < 6) return { ok: false, error: "Le mot de passe doit contenir au moins 6 caractères." };
+    return { ok: true };
+  },
+  async logout(): Promise<{ ok: boolean }> {
+    await this._wait(250);
+    return { ok: true };
+  },
+
   /* ------------------------------------------------------------ actions API */
   _wait(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)); },
   async approveDraft(id: string) { await this._wait(1100); return { ok: true, id, sentAt: new Date().toISOString() }; },

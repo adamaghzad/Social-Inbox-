@@ -1,9 +1,26 @@
 "use client";
-/* Rail de navigation — compteurs live, pastille « 4 canaux en ligne ». */
+/* Rail de navigation — compteurs live, pastille « 4 canaux en ligne », déconnexion. */
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useTick, pendingCount, spam } from "@/lib/store";
+import { usePathname, useRouter } from "next/navigation";
+import { useTick, pendingCount, spam, setAuthed } from "@/lib/store";
+import { mockApi } from "@/lib/mockApi";
 import { I } from "@/lib/ui";
+
+function PowerIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+      <path d="M12 3v8" />
+      <path d="M6.5 6.8a7.5 7.5 0 1 0 11 0" />
+    </svg>
+  );
+}
+
+async function logout(push: (href: string) => void) {
+  await mockApi.logout();
+  setAuthed(false);
+  push("/login");
+}
 
 interface NavDef {
   id: string; label: string; icon: (c?: string) => React.ReactElement;
@@ -35,6 +52,7 @@ function Counter({ kind, val, hot, spamHot }: { kind: string; val: number; hot?:
 
 export default function Rail() {
   useTick();
+  const router = useRouter();
   const pathname = usePathname();
   const active = pathname.replace(/^\//, "").split("/")[0] || "inbox";
   const pending = pendingCount();
@@ -66,10 +84,19 @@ export default function Rail() {
       <div className="rail-foot">
         <div className="user">
           <div className="avatar" aria-hidden="true">AK</div>
-          <div>
+          <div className="user-meta">
             <div className="user-name">Amine Khaldi</div>
             <div className="user-role">Admin · Atlas Maroc</div>
           </div>
+          <button
+            id="logoutBtn"
+            className="logout"
+            aria-label="Se déconnecter"
+            title="Se déconnecter"
+            onClick={() => { void logout((href) => router.replace(href)); }}
+          >
+            <PowerIcon />
+          </button>
         </div>
       </div>
     </nav>

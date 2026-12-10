@@ -48,7 +48,24 @@ export const state = {
   candAvail: "",
   candType: "",
   suggVisible: true,
+  authed: false,
 };
+
+/* ---- authentification (démo) : persistance locale, prête pour une vraie session ---- */
+const AUTH_KEY = "si_authed";
+export function syncAuthFromStorage() {
+  let v = false;
+  try { v = localStorage.getItem(AUTH_KEY) === "1"; } catch { v = false; }
+  if (v !== state.authed) { state.authed = v; emit(); }
+}
+export function setAuthed(v: boolean) {
+  state.authed = v;
+  try {
+    if (v) localStorage.setItem(AUTH_KEY, "1");
+    else localStorage.removeItem(AUTH_KEY);
+  } catch { /* SSR / storage indisponible */ }
+  emit();
+}
 
 export const spam = {
   counters: mockApi.spam.counters as { blocked: number; suspects: number; fp: string; quarantine: number; rail: number },

@@ -24,8 +24,24 @@ function ok(cond, msg) {
   page.on("console", (m) => { if (m.type() === "error") errors.push("console.error: " + m.text()); });
   page.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 
+  console.log("[0] Login moderne");
+  await page.goto(BASE + "/login", { waitUntil: "networkidle" });
+  ok(await page.isVisible("#loginEmail"), "écran /login affiché");
+  ok(await page.isVisible(".login-left"), "panneau de marque animé présent");
+  await page.fill("#loginEmail", "");
+  await page.fill("#loginPwd", "");
+  await page.click("#loginSubmit");
+  await page.waitForSelector(".lp-err.show", { timeout: 4000 });
+  ok(true, "validation d'erreur affichée");
+  await page.fill("#loginEmail", "demo@atlas.ma");
+  await page.fill("#loginPwd", "inbox2026");
+  await page.click("#loginSubmit");
+  await page.waitForSelector('#loginSubmit:has-text("Bienvenue")', { timeout: 5000 }).catch(() => {});
+  await page.waitForURL(/\/inbox$/, { timeout: 10000 });
+  ok(true, "connexion → /inbox");
+
   console.log("[1] Boot /inbox + hydratation");
-  await page.goto(BASE + "/inbox", { waitUntil: "networkidle" });
+  await page.waitForSelector(".mrow", { timeout: 8000 });
   ok(await page.locator(".mrow").count() === 7, "7 lignes de messages");
   ok((await page.textContent("#cnt-inbox")).trim() === "7", "compteur à valider = 7");
   ok(await page.locator(".nav-item").count() === 8, "8 entrées de navigation");
@@ -198,6 +214,14 @@ function ok(cond, msg) {
   ok(await page.isVisible(".nav-item"), "navigation basse visible en mobile");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2);
   ok(overflow, "pas de défilement horizontal en mobile");
+
+  console.log("[14] Déconnexion");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(250);
+  await page.click("#logoutBtn");
+  await page.waitForURL(/\/login$/, { timeout: 8000 });
+  ok(true, "déconnexion → /login");
+  ok(await page.isVisible("#loginEmail"), "écran de login ré-affiché");
 
   await browser.close();
 

@@ -10,8 +10,18 @@ en **Next.js (App Router) + React 19 + TypeScript**, sans backend : toutes les d
 
 ```bash
 npm install
-npm run dev        # http://localhost:3000
+npm run dev        # http://localhost:3000 → redirige vers /login
 ```
+
+**Compte de démonstration** (pré-rempli sur l'écran de connexion) :
+
+| Champ | Valeur |
+|---|---|
+| E-mail | `demo@atlas.ma` |
+| Mot de passe | `inbox2026` |
+
+L'authentification est simulée (`mockApi.login`) — la session est conservée en
+`localStorage` ; la déconnexion se fait via le bouton ⏻ du rail.
 
 Autres commandes :
 
@@ -25,6 +35,7 @@ npm start
 
 | Route | Écran |
 |---|---|
+| `/login` | Connexion — split-screen animé, compte démo, SSO simulé |
 | `/inbox` | Boîte de validation — liste, conversation, analyse risque + brouillon IA, démo animée |
 | `/risk` | Risque et politiques — 4 niveaux, règles dures, distribution, qualité |
 | `/spam` | Suspects et spam — KPIs, onglets, liste noire, réglages |
@@ -34,7 +45,7 @@ npm start
 | `/stats` | Statistiques — KPIs, canaux, jours, distribution, qualité, délais |
 | `/channels` | Canaux et équipe — webhooks, règles de validation, rôles |
 
-`/` redirige vers `/inbox`.
+`/` redirige vers `/login` (ou `/inbox` si la session est active) ; l'accès aux 8 écrans est protégé.
 
 ## Architecture
 
@@ -51,12 +62,16 @@ lib/            mockApi (données + latence réseau simulée), store réactif, t
 - **Interactions** : validation humaine (Critique → 2e validation), raccourcis `J K A E R ?`,
   démo animée en boucle (nouveau message → skeleton → count-up du risque → brouillon tapé),
   ripple + spotlight + balise de navigation.
+- **Motion v3** : login split-screen (aurora à blobs, champs échelonnés, bouton shimmer,
+  erreur en shake), splash de chargement, soulignés de titre animés, lifts KPI/lignes,
+  scrollbar stylée, déconnexion dans le rail.
 
 ## Tests end-to-end
 
-`tests/e2e.js` — suite Playwright (53 vérifications, zéro erreur console) : hydratation, démo
-animée, validation, 2e validation, filtres, clavier (`?` `J`), navigation des 8 écrans, règles,
-spam, catégories, reclassement, candidats + export CSV, stats, webhooks, responsive 760 px.
+`tests/e2e.js` — suite Playwright (59 vérifications, zéro erreur console) : login (erreurs +
+succès), hydratation, démo animée, validation, 2e validation, filtres, clavier (`?` `J`),
+navigation des 8 écrans, règles, spam, catégories, reclassement, candidats + export CSV,
+stats, webhooks, responsive 760 px, déconnexion.
 
 ```bash
 npm i -D playwright && npx playwright install chromium

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import Rail from "@/components/Rail";
+import Shell from "@/components/Shell";
 import RouteFx from "@/components/RouteFx";
 import MotionFX from "@/components/MotionFX";
 import { ToastProvider } from "@/components/Toasts";
@@ -23,12 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="fr">
       <body>
         <ToastProvider>
-          <div className="app">
-            <Rail />
-            <main className="main" id="view" tabIndex={-1}>
-              {children}
-            </main>
-          </div>
+          <Shell>{children}</Shell>
           <RouteFx />
           <MotionFX />
         </ToastProvider>
