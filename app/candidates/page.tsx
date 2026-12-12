@@ -1,8 +1,8 @@
 "use client";
 /* Écran 6 — Candidats (CV) : filtres, table, panneau détail, statuts, export CSV réel. */
 
-import { state, emit, useTick } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { state, emit, useTick, dashboard, refresh } from "@/lib/store";
+import { api, patch, perform } from "@/lib/api";
 import type { Candidate } from "@/lib/types";
 import { I, ChTag } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
@@ -65,23 +65,22 @@ function Detail({ c }: { c: Candidate }) {
         <select
           id="cStatus" className="select" style={{ marginTop: 6 }} value={c.status}
           onChange={(e) => {
-            c.status = e.target.value; emit();
-            toast("ok", "Statut mis à jour", `${c.name} → ${c.status}`);
+            const status = e.target.value;
+            void perform(async () => { await patch(`/candidates/${c.id}`, { status }); await refresh(); toast("ok", "Statut mis à jour", `${c.name} → ${status}`); });
           }}
         >
-          {mockApi.candidateStatuses.map((s) => <option key={s}>{s}</option>)}
+          {dashboard.candidateStatuses.map((s) => <option key={s}>{s}</option>)}
         </select>
       </div>
       <div className="det-sec" style={{ display: "grid", gap: 8 }}>
         <button className="btn btn-primary btn-block"
-          id="cDraft" onClick={() => toast("ok", `Brouillon créé pour ${c.name}`, "En attente de validation — rien n'est envoyé automatiquement.")}>
+          id="cDraft" onClick={() => { void perform(async () => { await api.createDraft(c.message_id!, {}); await refresh(); toast("ok", "Brouillon créé", "Disponible dans la boîte de validation."); }); }}>
           Brouillon de réponse
         </button>
         <button
           className="btn btn-secondary btn-block" id="cArchive"
           onClick={() => {
-            c.status = "Archivé"; emit();
-            toast("warn", `${c.name} archivé`, "Conservation 12 mois · suppression possible à la demande.");
+            void perform(async () => { await patch(`/candidates/${c.id}`, { status: "Archivé" }); await refresh(); toast("warn", `${c.name} archivé`, "Conservation limitée à 12 mois."); });
           }}
         >
           Archiver
@@ -109,8 +108,7 @@ export default function CandidatesPage() {
   const sel = all.find((c) => c.id === state.candSel) || rows[0] || all[0];
 
   async function exportCsv() {
-    await mockApi.exportCandidates(rows);
-    toast("ok", "Export généré", `${rows.length} candidats · candidats_social_inbox.csv`);
+    await perform(async () => { await api.exportCandidates(rows); toast("ok", "Export généré", `${rows.length} candidats · candidats_social_inbox.xlsx`); });
   }
 
   return (
@@ -118,7 +116,7 @@ export default function CandidatesPage() {
       <div className="page-head">
         <div>
           <h1>Candidats (CV)</h1>
-          <div className="sub">63 candidats · extraction automatique des CV, avec provenance pour chaque valeur.</div>
+          <div className="sub">{all.length} candidats · extraction des CV, avec provenance pour chaque valeur.</div>
         </div>
         <button className="btn btn-secondary" id="exportBtn" onClick={exportCsv}>{I.down()} Exporter en Excel</button>
       </div>

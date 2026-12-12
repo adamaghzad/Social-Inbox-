@@ -4,9 +4,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  state, emit, useTick, findMsg, filteredMessages, pendingCount, touch, clearTouched, REDUCE,
+  state, emit, useTick, findMsg, filteredMessages, pendingCount, touch, clearTouched, REDUCE, refresh, loadMessages, searchMessages,
 } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { api, perform, request, post, reportError } from "@/lib/api";
 import type { Message, Risk } from "@/lib/types";
 import { I, riskPill, Meter, ChTag, StChip, chLabel, spinner, lcls } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
@@ -125,61 +125,74 @@ function DraftCard({ m }: { m: Message }) {
   const [justSent, setJustSent] = useState(false);
   const [regen, setRegen] = useState(false);
   const [editVal, setEditVal] = useState<string | null>(null);
+  const [templateKey, setTemplateKey] = useState("");
+  const [templateValues, setTemplateValues] = useState<Record<string, string[]>>({});
   const phase = m._phase;
   const analyzing = !!phase && phase !== "ready";
-  const sent = m.status.indexOf("Envoyé") === 0;
+  const sent = m.status.indexOf("Envoyé") === 0 || m.status === "Délivré";
+  const locked = sent || ["En file d’envoi", "Envoi en cours", "Livraison inconnue"].includes(m.status);
   const crit = m.risk === "Critique";
+  const expiredWhatsApp = m.channel === "whatsapp" && !!m.serviceWindowUntil && new Date(m.serviceWindowUntil) <= new Date();
+  const selectedTemplate = m.approvedTemplates?.find((t) => t.name + ":" + t.language === templateKey);
+  const templateFields = (selectedTemplate?.parts || []).flatMap((part) => {
+    const indices = [...part.text.matchAll(/\{\{([1-9]\d*)\}\}/g)].map((match) => Number(match[1]));
+    return Array.from({ length: Math.max(0, ...indices) }, (_, index) => ({ kind: part.type.toLowerCase(), index }));
+  });
+
+  async function prepareTemplate(template = selectedTemplate, parameters = templateValues) {
+    if (!template || busy || locked) return;
+    setBusy("template");
+    try {
+      await api.createTemplateDraft(m.id, template.name, template.language, parameters);
+      await refresh();
+      toast("warn", "Modèle soumis à validation", "Vérifiez le texte complet. Cette version exige de nouvelles validations.");
+    } catch (error) { reportError(error); } finally { setBusy(null); }
+  }
 
   async function approve() {
     if (busy || sent) return;
-    if (crit) return second();
     setBusy("approve");
-    const res = await mockApi.approveDraft(m.id);
-    setBusy(null);
-    if (!res.ok) { toast("err", "Échec de l'envoi", "Relancez la validation."); return; }
-    m.status = `Envoyé sur ${chLabel(m.channel)}`;
-    touch(m); emit();
-    setJustSent(true);
-    toast("ok", `Réponse approuvée et envoyée sur ${chLabel(m.channel)}`, "Entrée d'audit écrite — version du brouillon v1.");
-    window.setTimeout(() => setJustSent(false), 1700);
+    try {
+      const res = m.draft.status === "approved" ? { status: "approved" } : await api.approve(m.draft);
+      if (res.status === "approved") {
+        const template = m.draft.template || (expiredWhatsApp ? m.approvedTemplates?.find((t) => !t.parts && t.text === m.draft.text) : undefined);
+        if (expiredWhatsApp && !template) throw new Error("Fenêtre expirée : choisissez un modèle approuvé avant validation.");
+        await api.send(m.draft, template);
+        toast("ok", "Réponse approuvée — envoi en file", "Le statut sera confirmé par le canal.");
+      } else toast("warn", "Seconde validation requise", "Un administrateur distinct doit valider cette version.");
+      await refresh();
+    } catch (error) { reportError(error); } finally { setBusy(null); }
   }
   async function second() {
-    if (busy) return;
-    setBusy("second");
-    await mockApi.requestSecondApproval(m.id);
-    setBusy(null);
-    m.status = "2e validation requise";
-    touch(m); emit();
-    toast("warn", "2e validation demandée", "Fatima N. (agent senior) et Amine K. (admin) doivent valider — jamais la même personne deux fois.");
+    await approve();
   }
   async function doRegen() {
     if (busy || sent) return;
     setBusy("regen"); setRegen(true);
-    await mockApi.regenerateDraft(m.id);
-    const t = m.draft.text; m.draft.text = m.draft.alt; m.draft.alt = t;
-    m.draft.confidence = Math.max(60, m.draft.confidence - 3);
-    setBusy(null); setRegen(false); emit();
-    toast("ok", "Nouveau brouillon généré", `Confiance ${m.draft.confidence} % · sources inchangées.`);
+    try {
+      await api.createDraft(m.id, { instruction: "Reformulez avec les sources approuvées, sans nouvelle promesse." });
+      await refresh(); toast("ok", "Nouveau brouillon généré", "Les validations précédentes sont invalidées.");
+    } catch (error) { reportError(error); } finally { setBusy(null); setRegen(false); }
   }
-  function saveEdit() {
+  async function saveEdit() {
     const v = (editVal || "").trim();
     if (!v) { toast("err", "Le brouillon ne peut pas être vide"); return; }
-    m.draft.text = v;
-    state.editingDraft = false;
-    setEditVal(null); emit();
-    toast("warn", "Brouillon modifié", "Toutes les validations précédentes ont été annulées.");
+    await perform(async () => {
+      await api.createDraft(m.id, { text: v });
+      state.editingDraft = false; setEditVal(null); await refresh();
+      toast("warn", "Brouillon modifié", "Toutes les validations précédentes ont été annulées.");
+    });
   }
-  function reject() {
+  async function reject() {
     if (sent) return;
-    m.status = "Rejeté"; touch(m); emit();
-    toast("err", "Brouillon rejeté", "Le message reste en historique — retour possible depuis l'audit.");
+    await perform(async () => { await api.reject(m.id); await refresh(); toast("warn", "Brouillon rejeté", "Aucun envoi autorisé pour cette version."); });
   }
 
   const head = (
     <div className="draft-head">
-      <span className="label">Brouillon proposé par l&apos;IA</span>
+      <span className="label">{m.draft.origin === "manual" ? "Brouillon rédigé par l’équipe" : "Brouillon proposé par l’IA"}</span>
       {analyzing ? <span className="live-chip"><span className="live-dot" />Brouillon IA</span> : null}
-      {!analyzing ? <span className="conf">{m.draft.confidence} %</span> : null}
+      {!analyzing ? <span className="conf">{m.draft.origin === "manual" ? "Manuel" : `${m.draft.confidence} %`}</span> : null}
     </div>
   );
 
@@ -232,9 +245,9 @@ function DraftCard({ m }: { m: Message }) {
   } else if (sent) {
     primary = <button className="btn btn-primary btn-block" disabled>{I.okbtn()} {m.status}</button>;
   } else if (crit) {
-    primary = <button className="btn btn-primary btn-block" id="approveBtn" onClick={second}>Demander une 2e validation</button>;
+    primary = <button className="btn btn-primary btn-block" id="approveBtn" disabled={locked || !m.draft.id || !!m.draft.missing?.length} onClick={second}>{m.draft.status === "awaiting_second" ? "Donner la 2e validation" : "Valider cette version"}</button>;
   } else {
-    primary = <button className="btn btn-primary btn-block" id="approveBtn" onClick={approve}>{I.okbtn()} Approuver et envoyer</button>;
+    primary = <button className="btn btn-primary btn-block" id="approveBtn" disabled={!m.draft.id || !!m.draft.missing?.length || m.status.includes("file") || m.status === "Envoi en cours" || m.status === "Livraison inconnue"} onClick={approve}>{I.okbtn()} Approuver et envoyer</button>;
   }
 
   const body = phase === "typing"
@@ -253,6 +266,22 @@ function DraftCard({ m }: { m: Message }) {
     <div className={phase === "typing" ? "pcard ai" : "pcard"}>
       {head}
       {body}
+      {expiredWhatsApp ? <div className="callout">
+        <label>Modèle WhatsApp approuvé<select className="select" aria-label="Modèle WhatsApp approuvé" value={templateKey} disabled={locked || !!busy} onChange={(e) => {
+          setTemplateKey(e.target.value); setTemplateValues({});
+          const template = m.approvedTemplates?.find((t) => t.name + ":" + t.language === e.target.value);
+          if (template && !(template.parts || []).some((part) => part.text.includes("{{"))) void prepareTemplate(template, {});
+        }}><option value="">Choisir un modèle</option>{m.approvedTemplates?.map((t) => <option key={t.name+":"+t.language} value={t.name+":"+t.language}>{t.name} ({t.language})</option>)}</select></label>
+        {templateFields.map(({ kind, index }) => <label key={kind+index}>{kind === "header" ? "En-tête" : "Corps"} — variable {index+1}
+          <input className="input" aria-label={`${kind === "header" ? "En-tête" : "Corps"} — variable ${index+1}`} maxLength={1000} disabled={locked || !!busy} value={templateValues[kind]?.[index] || ""} onChange={(e) => setTemplateValues((previous) => {
+            const values = [...(previous[kind] || [])]; values[index] = e.target.value;
+            return { ...previous, [kind]: values };
+          })} />
+        </label>)}
+        {templateFields.length ? <button className="btn btn-secondary btn-sm" disabled={locked || !!busy || templateFields.some(({ kind, index }) => !templateValues[kind]?.[index]?.trim())} onClick={() => { void prepareTemplate(); }}>Préparer le brouillon du modèle</button> : null}
+        {!m.approvedTemplates?.length ? "Aucun modèle synchronisé. Contactez un administrateur." : null}
+      </div> : null}
+      {m.draft.missing?.length ? <div className="callout">Information manquante : {m.draft.missing.join(" · ")}. Complétez le brouillon avant validation.</div> : null}
       <div className="sources">
         {m.draft.sources.map((s) => <span className="src" key={s}>📄 {s}</span>)}
       </div>
@@ -266,13 +295,13 @@ function DraftCard({ m }: { m: Message }) {
       ) : (
         <div className="draft-actions">
           {primary}
-          <button className="btn btn-secondary" disabled={sent || busy === "regen"} onClick={() => { setEditVal(m.draft.text); state.editingDraft = true; emit(); }}>
+          <button className="btn btn-secondary" disabled={locked || busy === "regen"} onClick={() => { setEditVal(m.draft.text); state.editingDraft = true; emit(); }}>
             {I.edit()} Modifier
           </button>
-          <button className="btn btn-secondary" disabled={sent || !!busy} onClick={doRegen}>
+          <button className="btn btn-secondary" disabled={locked || !!busy} onClick={doRegen}>
             {I.replay()} Régénérer
           </button>
-          <button className="btn btn-danger btn-block" disabled={sent} onClick={reject}>Rejeter le brouillon</button>
+          <button className="btn btn-danger btn-block" disabled={locked} onClick={reject}>Rejeter le brouillon</button>
         </div>
       )}
     </div>
@@ -282,7 +311,7 @@ function DraftCard({ m }: { m: Message }) {
 /* --------------------------------------------------------- panneau analyse */
 function Panel({ m }: { m: Message }) {
   const wa = m.channel === "whatsapp"
-    ? <div className="wa-win">⏱ Fenêtre de service WhatsApp : 14 h restantes</div>
+    ? <div className="wa-win">⏱ Fenêtre de service WhatsApp : {m.serviceWindowUntil && new Date(m.serviceWindowUntil) > new Date() ? `jusqu’au ${new Date(m.serviceWindowUntil).toLocaleString("fr-FR")}` : "expirée — modèle approuvé requis"}</div>
     : null;
   return (
     <>
@@ -311,6 +340,14 @@ function Conv({ m }: { m: Message }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLTextAreaElement>(null);
   const [escalated, setEscalated] = useState(false);
+  const [history, setHistory] = useState<Message[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!m.conversation_id) { setHistory([]); return; }
+    void request<Message[]>(`/conversations/${m.conversation_id}/messages`, { signal: controller.signal }).then(setHistory).catch((error) => { if (error.name !== "AbortError") reportError(error); });
+    return () => controller.abort();
+  }, [m.id, m.conversation_id, state.messages]);
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
@@ -335,17 +372,10 @@ function Conv({ m }: { m: Message }) {
 
   const needValidation = ["À valider", "2e validation requise", "Escaladé"].includes(m.status) && m.risk !== "Faible";
 
-  function manualSend() {
+  async function manualSend() {
     const val = (replyRef.current?.value || "").trim();
     if (!val) { toast("warn", "Écrivez d'abord une réponse"); return; }
-    if (m.risk === "Élevé" || m.risk === "Critique") {
-      toast("err",
-        `Validation requise : ${m.risk === "Critique" ? "manager + 2e approbateur" : "agent expérimenté"}`,
-        "Verrou serveur — utilisez le brouillon IA ou demandez une validation.");
-      return;
-    }
-    m.outgoing.push(val); emit();
-    toast("ok", `Réponse manuelle envoyée sur ${chLabel(m.channel)}`, `Niveau ${m.risk} — envoi autorisé par la politique.`);
+    await perform(async () => { await api.createDraft(m.id, { text: val }); await refresh(); if (replyRef.current) replyRef.current.value = ""; toast("ok", "Réponse soumise à validation", "Utilisez le bouton d’approbation pour autoriser l’envoi."); });
   }
 
   return (
@@ -361,14 +391,13 @@ function Conv({ m }: { m: Message }) {
           </div>
         </div>
         <div className="acts">
-          <button className="btn btn-secondary btn-sm" onClick={() => toast("ok", "Message assigné à Amine Khaldi", "Vous recevez les notifications de cette conversation.")}>
+          <button className="btn btn-secondary btn-sm" onClick={() => { void perform(async () => { await post(`/messages/${m.id}/assign`); await refresh(); toast("ok", "Conversation assignée à votre compte"); }); }}>
             Assigner
           </button>
           <button
             className="btn btn-secondary btn-sm"
             onClick={() => {
-              m.status = "Escaladé"; touch(m); setEscalated(true); emit();
-              toast("warn", "Message escaladé au manager", "Cible : 15 min — la file reste visible.");
+              void perform(async () => { await api.escalate(m.id); setEscalated(true); await refresh(); toast("warn", "Message escaladé", "Notification enregistrée."); });
             }}
           >
             Escalader
@@ -378,6 +407,10 @@ function Conv({ m }: { m: Message }) {
 
       <div className="conv-body" ref={bodyRef}>
         {banner}
+        {history.filter((previous) => previous.id !== m.id).map((previous) => <div key={previous.id}>
+          <div className="bubble">{previous.text}<div className="b-time">{previous.sender} · {previous.time}</div></div>
+          {previous.outgoing.map((text, index) => <div key={index} className="bubble out">{text}<div className="b-time">Réponse envoyée</div></div>)}
+        </div>)}
         <div className="bubble">
           {m.text.split("\n").map((line, i) => (
             <span key={i}>{line}{i < m.text.split("\n").length - 1 ? <br /> : null}</span>
@@ -389,18 +422,18 @@ function Conv({ m }: { m: Message }) {
             <div className="att" key={a.name}>
               <div className="att-ic photo" aria-hidden="true">IMG</div>
               <div style={{ minWidth: 0 }}>
-                <div className="att-name">{a.name}</div>
+                <button className="att-name btn-ghost" disabled={a.av_status !== "clean"} onClick={() => { void perform(async () => { const res = await request<{ url: string }>(`/attachments/${a.id}/url?preview=true`); window.open(res.url, "_blank", "noopener,noreferrer"); }); }}>{a.name}</button>
                 <div className="att-meta">{a.meta}</div>
-                <span className="att-scan">{I.check()}Scan antivirus OK</span>
+                <span className="att-scan">{a.av_status === "clean" ? I.check() : "⚠"}Antivirus : {a.av_status}</span>
               </div>
             </div>
           ) : (
             <div className="att" key={a.name}>
               <div className="att-ic" aria-hidden="true">PDF</div>
               <div style={{ minWidth: 0 }}>
-                <div className="att-name">{a.name}</div>
+                <button className="att-name btn-ghost" disabled={a.av_status !== "clean"} onClick={() => { void perform(async () => { const res = await request<{ url: string }>(`/attachments/${a.id}/url`); window.open(res.url, "_blank", "noopener,noreferrer"); }); }}>{a.name}</button>
                 <div className="att-meta">{a.meta}</div>
-                <span className="att-scan">{I.check()}Scan antivirus OK</span>
+                <span className="att-scan">{a.av_status === "clean" ? I.check() : "⚠"}Antivirus : {a.av_status}</span>
                 {a.extracted ? (
                   <div className="att-ext"><strong>Texte extrait :</strong> {a.extracted}</div>
                 ) : null}
@@ -422,14 +455,14 @@ function Conv({ m }: { m: Message }) {
           placeholder="Écrire une réponse… (les liens suspects restent en texte brut)"
         />
         <div className="reply-bar">
-          <button className="btn btn-ghost btn-sm" onClick={() => toast("info", "Sélecteur de fichiers (démonstration)", "Les pièces jointes sont scannées avant tout envoi.")}>
-            {I.clip()} Joindre
-          </button>
+          <label className="btn btn-ghost btn-sm">{I.clip()} Ajouter une pièce au dossier
+            <input type="file" className="sr" onChange={(e) => { const file = e.target.files?.[0]; if (file) void perform(async () => { const body = new FormData(); body.append("file", file); await request(`/messages/${m.id}/attachments`, { method: "POST", body }); await refresh(); toast("ok", "Pièce analysée et ajoutée au dossier"); }); e.target.value = ""; }} />
+          </label>
           <div className="row-line">
             <span className="reply-hint">
-              {needValidation ? "L'envoi respecte la politique de risque." : `Niveau ${m.risk} — envoi libre.`}
+              Validation humaine obligatoire · niveau {m.risk}
             </span>
-            <button className="btn btn-primary btn-sm" onClick={manualSend}>{I.send()} Envoyer</button>
+            <button className="btn btn-primary btn-sm" onClick={manualSend}>{I.send()} Soumettre à validation</button>
           </div>
         </div>
       </div>
@@ -445,47 +478,9 @@ export default function InboxPage() {
   const panelRef = useRef<HTMLElement>(null);
   const lastSel = useRef<string | null>(null);
   const [help, setHelp] = useState(false);
-  const timers = useRef<number[]>([]);
 
   const list = filteredMessages();
   const sel = findMsg(state.selectedId) || list[0];
-
-  /* ---- démo animée ---- */
-  function clearTimers() {
-    timers.current.forEach((t) => window.clearTimeout(t));
-    timers.current = [];
-  }
-  function T(fn: () => void, ms: number) {
-    timers.current.push(window.setTimeout(fn, ms));
-  }
-  function runDemo() {
-    clearTimers();
-    const idx = state.messages.findIndex((m) => m.id === "demo1");
-    if (idx !== -1) state.messages.splice(idx, 1);
-    const demo: Message = JSON.parse(JSON.stringify(state.demoMessage));
-    if (state.selectedId === "demo1") state.selectedId = "m1";
-    emit();
-    T(() => {
-      state.messages.unshift(demo);
-      state.selectedId = demo.id;
-      state.editingDraft = false;
-      demo._phase = "skel";
-      emit();
-      toast("info", "Nouveau message WhatsApp", "Omar Fassi · analyse en cours (catégorie, risque, brouillon)…");
-    }, 1000);
-    T(() => { if (demo._phase === "skel") { demo._phase = "score"; emit(); } }, 2400);
-    T(() => { if (demo._phase === "score") { demo._phase = "typing"; emit(); } }, 3500);
-    T(() => {
-      if (demo._phase === "typing") { demo._phase = "ready"; emit(); }
-      state.demoPending = false;
-    }, 3500 + Math.min(demo.draft.text.length * 24, 5000) + 1300);
-  }
-
-  useEffect(() => {
-    if (state.demoPending) runDemo();
-    return clearTimers;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   /* ---- entrée des panneaux au changement de sélection ---- */
   useEffect(() => {
@@ -547,8 +542,7 @@ export default function InboxPage() {
         const m = findMsg(state.selectedId);
         if (!m) return;
         if (m.status.indexOf("Envoyé") === 0) { toast("info", "Message déjà envoyé"); return; }
-        m.status = "Rejeté"; touch(m); emit();
-        toast("err", "Brouillon rejeté", "Rien n'a été envoyé.");
+        void perform(async () => { await api.reject(m.id); await refresh(); toast("warn", "Brouillon rejeté", "Rien n’a été envoyé."); });
       }
     };
     document.addEventListener("keydown", h);
@@ -572,10 +566,10 @@ export default function InboxPage() {
             <button
               className="btn btn-secondary btn-sm"
               id="replayBtn"
-              aria-label="Rejouer la démonstration"
-              onClick={() => { toast("info", "Démonstration relancée", "Nouveau message, analyse, brouillon…"); runDemo(); }}
+              aria-label="Actualiser les messages"
+              onClick={() => { void perform(refresh); }}
             >
-              {I.replay()} Rejouer la démo
+              {I.replay()} Actualiser
             </button>
           </div>
         </div>
@@ -589,7 +583,7 @@ export default function InboxPage() {
               id="inboxSearch" placeholder="Rechercher un expéditeur, un texte…"
               aria-label="Rechercher un message"
               value={state.q}
-              onChange={(e) => { state.q = e.target.value; clearTouched(); emit(); }}
+              onChange={(e) => { state.q = e.target.value; clearTouched(); searchMessages(); emit(); }}
             />
           </div>
         </div>
@@ -603,6 +597,7 @@ export default function InboxPage() {
               aria-pressed={state.filter === f.id}
               onClick={() => {
                 state.filter = f.id;
+                void perform(() => loadMessages(0));
                 clearTouched();
                 emit();
               }}
@@ -616,7 +611,7 @@ export default function InboxPage() {
           {list.length ? list.map((m, i) => (
             <button
               key={m.id}
-              className={`mrow rc-${lcls(m.risk)}${m.id === state.selectedId ? " on" : ""}${m.id === "demo1" ? " enter flash" : ""}`}
+              className={`mrow rc-${lcls(m.risk)}${m.id === state.selectedId ? " on" : ""}${m._phase ? " enter flash" : ""}`}
               data-id={m.id}
               role="listitem"
               style={{ animationDelay: `${Math.min(i * 60, 420)}ms` }}
@@ -640,6 +635,11 @@ export default function InboxPage() {
               Réglage trop strict — changez de filtre ou videz la recherche.
             </div>
           )}
+        </div>
+        <div className="row-line" style={{ padding: "8px 14px", justifyContent: "space-between" }}>
+          <button className="btn btn-ghost btn-sm" disabled={state.messagesLoading || state.messageOffset === 0} onClick={() => { void perform(() => loadMessages(state.messageOffset-state.messageLimit)); }}>Précédent</button>
+          <span className="muted" aria-live="polite">{state.messagesLoading ? "Chargement…" : `${state.messageOffset+ (state.messageTotal ? 1 : 0)}–${Math.min(state.messageOffset+state.messageLimit,state.messageTotal)} / ${state.messageTotal}`}</span>
+          <button className="btn btn-ghost btn-sm" disabled={state.messagesLoading || state.messageOffset+state.messageLimit >= state.messageTotal} onClick={() => { void perform(() => loadMessages(state.messageOffset+state.messageLimit)); }}>Suivant</button>
         </div>
       </section>
 

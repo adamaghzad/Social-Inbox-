@@ -3,8 +3,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { state, emit, useTick } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { state, emit, useTick, refresh, reclass, dashboard } from "@/lib/store";
+import { api, post, perform } from "@/lib/api";
 import type { Category } from "@/lib/types";
 import { riskPill, I, spinner } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
@@ -22,8 +22,7 @@ function ActLine({ c, k, label }: { c: Category; k: keyof Category["actions"]; l
             toast("err", "Auto-envoi interdit", "Aucun niveau ne peut s'envoyer sans validation humaine.");
             return;
           }
-          c.actions[k] = e.target.checked; emit();
-          toast("ok", "Action mise à jour", e.target.checked ? "activée" : "désactivée");
+          c.actions[k] = e.target.checked; state.categoryDirty = true; emit();
         }}
       />
       <span>{label}</span>
@@ -39,31 +38,37 @@ export default function CategoriesPage() {
   const cat = cats.find((c) => c.id === state.catSel) || cats[0];
   const [kw, setKw] = useState("");
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<{ correct: number; total: number } | null>(null);
+  const [result, setResult] = useState<{ matched: number; total: number } | null>(null);
+  function newCategory() {
+    const c: Category = { id: `new-${crypto.randomUUID()}`, name: "Nouvelle catégorie", count: 0, risk: "Faible", desc: "Décrivez les messages à classer ici.", kw: [], pos: [], neg: [], attachments: ["PDF", "DOCX"], actions: { label: true, assign: false, extract: false, draft: true, notify: false, autosend: false } };
+    state.categories.push(c); state.catSel = c.id; state.categoryDirty = true; emit();
+  }
 
   function addKw() {
     const v = kw.trim().toLowerCase();
     if (!v) return;
     if (cat.kw.indexOf(v) !== -1) { toast("info", "Mot-clé déjà présent", v); setKw(""); return; }
-    cat.kw.push(v); setKw(""); emit();
+    cat.kw.push(v); state.categoryDirty = true; setKw(""); emit();
     toast("ok", "Mot-clé ajouté", v);
   }
 
   async function test() {
     setTesting(true);
-    const res = await mockApi.testCategory(cat.id, 20);
-    setTesting(false);
-    setResult({ correct: res.correct, total: res.total });
-    toast("ok", "Test terminé", "18 / 20 — la catégorie est prête à être appliquée.");
+    try {
+      const res = await post<{ matched: number; total: number }>("/categories/preview", { name: cat.name, desc: cat.desc, risk: ["Faible", "Moyen", "Élevé", "Critique"].indexOf(cat.risk), kw: cat.kw, pos: cat.pos, neg: cat.neg, attachments: cat.attachments, actions: cat.actions, assignee_id: cat.assignee_id || null });
+      setResult(res); toast("ok", "Test terminé", `${res.matched} correspondances sur ${res.total} messages — à examiner.`);
+    } catch (error) { await perform(async () => { throw error; }); } finally { setTesting(false); }
   }
 
-  function save() {
-    state.job = { phase: "idle", auto: true, progress: 0, count: 0, applied: false };
-    state.reclassTab = "sure";
-    emit();
-    toast("ok", "Catégorie enregistrée (v4)", "Reclassement de l'historique lancé en tâche de fond.");
-    router.push("/reclassify");
+  async function save() {
+    await perform(async () => {
+      const res = await api.saveCategory(cat); state.categoryDirty = false; reclass.jobId = res.job_id;
+      await refresh(); state.reclassTab = "sure"; emit();
+      toast("ok", "Catégorie enregistrée", "Reclassement créé en tâche de fond."); router.push("/reclassify");
+    });
   }
+
+  if (!cat) return <div className="page"><h1>Catégories</h1><p>Aucune catégorie configurée.</p><button className="btn btn-primary" onClick={newCategory}>Créer une catégorie</button></div>;
 
   return (
     <div className="page">
@@ -72,6 +77,7 @@ export default function CategoriesPage() {
           <h1>Catégories</h1>
           <div className="sub">Décrivez la catégorie en français courant — le système l&apos;applique et reclassifie l&apos;historique.</div>
         </div>
+        <button className="btn btn-primary" onClick={newCategory}>{I.plus()} Nouvelle catégorie</button>
       </div>
 
       <div className="grid two-col" style={{ gridTemplateColumns: "300px 1fr", alignItems: "start" }}>
@@ -97,7 +103,7 @@ export default function CategoriesPage() {
           ))}
         </div>
 
-        <div className="card" style={{ padding: 22 }}>
+        <div className="card" key={cat.id} style={{ padding: 22 }} onChangeCapture={() => { state.categoryDirty = true; }}>
           <div className="row-line" style={{ justifyContent: "space-between", marginBottom: 16 }}>
             <div>
               <div className="label">Concepteur de catégorie</div>
@@ -142,7 +148,7 @@ export default function CategoriesPage() {
                   {k}
                   <button
                     aria-label={`Retirer le mot-clé ${k}`}
-                    onClick={() => { cat.kw = cat.kw.filter((x) => x !== k); emit(); toast("info", "Mot-clé retiré", k); }}
+                    onClick={() => { cat.kw = cat.kw.filter((x) => x !== k); state.categoryDirty = true; emit(); toast("info", "Mot-clé retiré", k); }}
                   >
                     ×
                   </button>
@@ -165,7 +171,7 @@ export default function CategoriesPage() {
               <div style={{ marginTop: 6 }}>
                 {["PDF", "DOCX", "Image scannée"].map((t) => (
                   <label className="check-line" key={t}>
-                    <input type="checkbox" defaultChecked={cat.attachments.indexOf(t) !== -1} />
+                    <input type="checkbox" checked={cat.attachments.indexOf(t) !== -1} onChange={(e) => { cat.attachments = e.target.checked ? [...cat.attachments, t] : cat.attachments.filter((x) => x !== t); state.categoryDirty = true; emit(); }} />
                     <span>{t}</span>
                   </label>
                 ))}
@@ -173,6 +179,8 @@ export default function CategoriesPage() {
             </div>
             <div>
               <span className="label">Exemples</span>
+              <label className="check-line">Positifs (un par ligne)<textarea className="textarea" aria-label="Exemples positifs" value={cat.pos.join("\n")} onChange={(e) => { cat.pos = e.target.value.split("\n"); state.categoryDirty = true; emit(); }} /></label>
+              <label className="check-line">Négatifs (un par ligne)<textarea className="textarea" aria-label="Exemples négatifs" value={cat.neg.join("\n")} onChange={(e) => { cat.neg = e.target.value.split("\n"); state.categoryDirty = true; emit(); }} /></label>
               <div style={{ marginTop: 6 }}>
                 {cat.pos.length ? (
                   <>
@@ -193,6 +201,7 @@ export default function CategoriesPage() {
             <div style={{ marginTop: 4 }}>
               <ActLine c={cat} k="label" label="Étiqueter les messages correspondants" />
               <ActLine c={cat} k="assign" label="Assigner à RH" />
+              {cat.actions.assign ? <select className="select" aria-label="Responsable RH" value={cat.assignee_id || ""} onChange={(e) => { cat.assignee_id = e.target.value || null; state.categoryDirty = true; emit(); }}><option value="">Choisir le responsable</option>{dashboard.team.filter((m) => m.active && m.role !== "reader").map((m) => <option key={m.id} value={m.user_id}>{m.name}</option>)}</select> : null}
               <ActLine c={cat} k="extract" label="Extraire les données du CV" />
               <ActLine c={cat} k="draft" label="Préparer un brouillon de réponse" />
               <ActLine c={cat} k="notify" label="Notifier l'équipe" />
@@ -215,12 +224,8 @@ export default function CategoriesPage() {
 
           {result ? (
             <div className="test-result" id="testBox">
-              <div className="tr-title">{I.check()} {result.correct} sur {result.total} correctement classés</div>
-              <ul>
-                <li>Message #4412 — classé <strong>Vente</strong> au lieu de Demande de stage (score 0,58)</li>
-                <li>Message #4501 — classé <strong>Question</strong> au lieu de Demande de stage (score 0,55)</li>
-                <li>18 reclassés immédiatement · 2 envoyés à la vérification humaine</li>
-              </ul>
+              <div className="tr-title">{I.check()} {result.matched} correspondances sur {result.total} messages</div>
+              <p>Ces scores doivent être examinés. La précision nécessite un jeu annoté indépendant.</p>
             </div>
           ) : null}
         </div>

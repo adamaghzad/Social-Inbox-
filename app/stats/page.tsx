@@ -2,8 +2,8 @@
 /* Écran 7 — Statistiques : KPIs, canaux, jours, distribution, qualité, délais, suggestion. */
 
 import { useEffect, useRef, useState } from "react";
-import { emit, useTick, state } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { emit, useTick, state, dashboard, refresh } from "@/lib/store";
+import { post, perform } from "@/lib/api";
 import { riskPill, I } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
 
@@ -33,7 +33,7 @@ function CountUp({ to }: { to: number }) {
 export default function StatsPage() {
   useTick();
   const toast = useToast();
-  const S = mockApi.stats as {
+  const S = dashboard.stats as {
     kpis: { label: string; to: number; unit: string; note: string }[];
     channels: { name: string; color: string; value: number }[];
     days: { d: string; v: number }[];
@@ -42,9 +42,10 @@ export default function StatsPage() {
     delays: { level: string; median: string; target: string; met: number }[];
     suggestion: { count: number; topic: string };
   };
-  const maxDay = Math.max(...S.days.map((d) => d.v));
-  const maxCh = Math.max(...S.channels.map((c) => c.value));
+  const maxDay = Math.max(1, ...S.days.map((d) => d.v));
+  const maxCh = Math.max(1, ...S.channels.map((c) => c.value));
   const [sugg, setSugg] = useState(state.suggVisible);
+  useEffect(() => { setSugg(S.suggestion.count > 0); }, [S.suggestion.count]);
   const chartRef = useRef<HTMLDivElement>(null);
 
   /* les barres démarrent à 0 (CSS) puis poussent après peinture */
@@ -138,6 +139,7 @@ export default function StatsPage() {
           <table className="tbl">
             <thead><tr><th>Qualité de la classification</th><th>Précision</th><th>Rappel</th><th>F1</th></tr></thead>
             <tbody>
+              {!S.quality.length ? <tr><td colSpan={4}>Non évaluée — un jeu annoté indépendant est nécessaire.</td></tr> : null}
               {S.quality.map((q) => (
                 <tr key={q.cat} style={q.bold ? { background: "#F4F5FA" } : undefined}>
                   <td className="cell-main" style={q.bold ? { fontWeight: 700 } : undefined}>{q.cat}</td>
@@ -176,8 +178,7 @@ export default function StatsPage() {
             <button
               className="btn btn-primary" id="suggCreate"
               onClick={() => {
-                setSugg(false); state.suggVisible = false; emit();
-                toast("ok", "Catégorie « Partenariat » créée", "Reclassement proposé — visible dans Catégories.");
+                void perform(async () => { await post(`/category-suggestions/${dashboard.stats.suggestion.id}/accept`); await refresh(); setSugg(false); toast("ok", "Catégorie créée", "Reclassement en file."); });
               }}
             >
               Créer la catégorie
@@ -185,8 +186,7 @@ export default function StatsPage() {
             <button
               className="btn btn-secondary" id="suggIgnore"
               onClick={() => {
-                setSugg(false); state.suggVisible = false; emit();
-                toast("info", "Suggestion ignorée", "Le cluster reste en observation.");
+                void perform(async () => { await post(`/category-suggestions/${dashboard.stats.suggestion.id}/dismiss`); await refresh(); setSugg(false); toast("info", "Suggestion ignorée"); });
               }}
             >
               Ignorer

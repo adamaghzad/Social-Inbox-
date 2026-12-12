@@ -1,0 +1,16 @@
+# Container images built by the manual release workflow.
+x-image-backend: &image-backend
+  image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX}/social-inbox-api:${IMAGE_TAG:?Set IMAGE_TAG}
+  build: !reset null
+services:
+  api: *image-backend
+  worker: *image-backend
+  beat: *image-backend
+  migrate: *image-backend
+  storage-init: *image-backend
+  frontend:
+    image: ${IMAGE_PREFIX}/social-inbox-frontend:${IMAGE_TAG}
+    build: !reset null
+  minio:
+    image: ${IMAGE_PREFIX}/social-inbox-minio:${IMAGE_TAG}
+    build: !reset null

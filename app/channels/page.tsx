@@ -2,28 +2,26 @@
 /* Écran 8 — Canaux et équipe : connecteurs, test webhook, règles de validation, rôles. */
 
 import { useState } from "react";
-import { mockApi } from "@/lib/mockApi";
+import { api, post, put, patch, perform, type ChannelAccount } from "@/lib/api";
+import { dashboard, refresh, useTick } from "@/lib/store";
 import { I } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
 
-interface ChDef { id: string; name: string; logo: string; color: string; status: string; tone: string; detail: string; metas: { k: string; v: string }[] }
+type ChDef = ChannelAccount;
 
 function ChannelCard({ c, i }: { c: ChDef; i: number }) {
   const toast = useToast();
   const [testing, setTesting] = useState(false);
   const [cfg, setCfg] = useState(false);
-  void cfg;
+  const [identity, setIdentity] = useState(c.external_id);
+  const [credentials, setCredentials] = useState("");
+  const [config, setConfig] = useState("{}");
 
   async function test() {
     if (testing) return;
     setTesting(true);
-    const res = await mockApi.testWebhook(c.id);
+    await perform(async () => { const res = await post<{ ok: boolean; latencyMs: number }>(`/accounts/${c.id}/test`); await refresh(); toast(res.ok ? "ok" : "warn", res.ok ? "Connexion vérifiée" : "Webhook à configurer", `${res.latencyMs} ms · ${c.name}`); });
     setTesting(false);
-    if (c.id === "fb") {
-      toast("warn", "Webhook vérifié — en attente de la validation Meta", `${res.latencyMs} ms · la signature est valide.`);
-    } else {
-      toast("ok", "Webhook vérifié — signature valide", `${res.latencyMs} ms · ${c.name}`);
-    }
   }
 
   return (
@@ -44,25 +42,47 @@ function ChannelCard({ c, i }: { c: ChDef; i: number }) {
         ))}
       </div>
       <div className="row-line" style={{ marginTop: 2 }}>
-        <button className="btn btn-secondary btn-sm" data-test={c.id} onClick={test} disabled={testing}>
+        <button className="btn btn-secondary btn-sm" data-test={c.id} onClick={test} disabled={testing || c.id.startsWith("new-")}>
           {testing ? "Test…" : "Tester le webhook"}
         </button>
         <button
           className="btn btn-ghost btn-sm"
-          onClick={() => { setCfg(true); toast("info", `Configuration de ${c.name}`, "Éditeur de connecteur ouvert (démonstration)."); }}
+          onClick={() => setCfg(true)}
         >
           Reconfigurer
         </button>
       </div>
+      {!c.id.startsWith("new-") ? <div className="row-line">
+        <button className="btn btn-ghost btn-sm" onClick={() => { void perform(async () => { await patch(`/accounts/${c.id}`, { enabled: !c.enabled }); await refresh(); }); }}>{c.enabled ? "Désactiver" : "Activer"}</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => { void perform(async () => { const result = await post<{ dashboardSetupRequired?: boolean }>(`/accounts/${c.id}/connect`); await refresh(); toast("ok", "Abonnement configuré", result.dashboardSetupRequired ? "Vérifiez également le callback de l’application dans le tableau de bord Meta." : undefined); }); }}>Connecter</button>
+        {c.channel === "email" ? <button className="btn btn-ghost btn-sm" onClick={() => { void perform(async () => { await post(`/accounts/${c.id}/sync`); toast("ok", "Synchronisation Gmail en file"); }); }}>Synchroniser</button> : null}
+        {c.channel === "whatsapp" ? <button className="btn btn-ghost btn-sm" onClick={() => { void perform(async () => { await post(`/accounts/${c.id}/templates/sync`); await refresh(); toast("ok", "Modèles approuvés synchronisés"); }); }}>Modèles approuvés</button> : null}
+      </div> : null}
+      {cfg ? <div className="overlay"><form className="dialog" role="dialog" aria-modal="true" aria-label={`Configuration ${c.name}`} onSubmit={(e) => { e.preventDefault(); void perform(async () => {
+        const body = { channel: c.channel, external_id: identity, name: c.name, credentials: JSON.parse(credentials), config: JSON.parse(config), enabled: true };
+        if (c.id.startsWith("new-")) await post("/accounts", body); else await put(`/accounts/${c.id}`, body);
+        setCfg(false); setCredentials(""); await refresh(); toast("ok", "Canal enregistré", "Les identifiants sont chiffrés côté serveur.");
+      }); }}>
+        <h2>{c.name}</h2>
+        <label className="label">Identifiant du compte<input className="input" required value={identity} disabled={!c.id.startsWith("new-")} onChange={(e) => setIdentity(e.target.value)} /></label>
+        <label className="label">Identifiants (JSON)<textarea className="textarea" required value={credentials} autoComplete="off" onChange={(e) => setCredentials(e.target.value)} placeholder={c.channel === "telegram" ? '{"bot_token":"…","webhook_secret":"…"}' : c.channel === "email" ? '{"refresh_token":"…"}' : '{"access_token":"…","app_secret":"…","verify_token":"…"}'} /></label>
+        <label className="label">Configuration (JSON)<textarea className="textarea" value={config} onChange={(e) => setConfig(e.target.value)} placeholder='{"waba_id":"…"} ou {"pubsub_topic":"…"}' /></label>
+        <div className="dialog-foot"><button className="btn btn-secondary" type="button" onClick={() => { setCfg(false); setCredentials(""); }}>Annuler</button><button className="btn btn-primary" type="submit">Enregistrer</button></div>
+      </form></div> : null}
     </div>
   );
 }
 
 export default function ChannelsPage() {
+  useTick();
   const toast = useToast();
-  const channels = mockApi.channels as ChDef[];
-  const rulesList = mockApi.validationRules as { id: string; label: string; note: string; checked: boolean; forced: boolean }[];
-  const team = mockApi.team as { name: string; email: string; role: string; can: string }[];
+  const channels: ChDef[] = [["email", "Email", "E", "#334155"], ["whatsapp", "WhatsApp", "W", "#15803D"], ["telegram", "Telegram", "T", "#0369A1"], ["facebook", "Facebook", "f", "#1D4ED8"]].map(([channel, name, logo, color]) => dashboard.channels.find((c) => c.channel === channel) || { id: `new-${channel}`, channel, name, logo, color, status: "Non configuré", tone: "warn", detail: "Connectez un compte pour recevoir les messages.", metas: [], external_id: "", enabled: false });
+  const rulesList = dashboard.riskPolicies.map((policy, i) => ({ id: `v${i+1}`, label: `${policy.level} — ${policy.validation}`, note: "Validation obligatoire côté serveur ; auto-envoi interdit.", checked: true, forced: true }));
+  const team = dashboard.team;
+  const [newMember, setNewMember] = useState(false);
+  const [memberName, setMemberName] = useState(""); const [memberEmail, setMemberEmail] = useState("");
+  const [memberPassword, setMemberPassword] = useState(""); const [memberRole, setMemberRole] = useState("agent");
+  const [memberPhone, setMemberPhone] = useState("");
   const [checks, setChecks] = useState<Record<string, boolean>>(
     Object.fromEntries(rulesList.map((r) => [r.id, r.checked]))
   );
@@ -72,11 +92,11 @@ export default function ChannelsPage() {
       <div className="page-head">
         <div>
           <h1>Canaux et équipe</h1>
-          <div className="sub">4 canaux connectés · les signatures webhook sont vérifiées avant ingestion.</div>
+          <div className="sub">{dashboard.channels.filter((c) => c.enabled).length} canaux configurés · signatures vérifiées avant ingestion.</div>
         </div>
         <div className="row-line">
-          <span className="risk r-faible"><span className="dot" />3 connectés</span>
-          <span className="risk r-moyen"><span className="dot" />1 action requise</span>
+          <span className="risk r-faible"><span className="dot" />{dashboard.channels.filter((c) => c.enabled).length} configurés</span>
+          <button className="btn btn-secondary" onClick={() => setNewMember(true)}>Ajouter un membre</button>
         </div>
       </div>
 
@@ -118,7 +138,7 @@ export default function ChannelsPage() {
                     <div className="cell-main">{t.name}</div>
                     <div className="cell-sub">{t.email}</div>
                   </td>
-                  <td><span className="cat">{t.role}</span></td>
+                  <td><select className="select" aria-label={`Rôle de ${t.name}`} value={t.role} onChange={(e) => { const role = e.target.value; void perform(async () => { await patch(`/team/${t.id}`, { role, active: t.active }); await refresh(); }); }}>{["reader", "agent", "senior", "admin"].map((r) => <option key={r}>{r}</option>)}</select><button className="btn btn-ghost btn-sm" onClick={() => { void perform(async () => { await patch(`/team/${t.id}`, { role: t.role, active: !t.active }); await refresh(); }); }}>{t.active ? "Désactiver" : "Activer"}</button></td>
                   <td>{t.can}</td>
                 </tr>
               ))}
@@ -131,6 +151,14 @@ export default function ChannelsPage() {
           <span>Un même membre ne peut jamais donner les deux validations d&apos;un message Critique (verrou serveur + audit).</span>
         </div>
       </div>
+      {newMember ? <div className="overlay"><form className="dialog" role="dialog" aria-modal="true" aria-label="Ajouter un membre" onSubmit={(e) => { e.preventDefault(); void perform(async () => { await post("/team", { name: memberName, email: memberEmail, password: memberPassword, role: memberRole, phone: memberPhone || null }); setMemberPassword(""); setMemberPhone(""); setNewMember(false); await refresh(); toast("ok", "Membre créé"); }); }}>
+        <h2>Ajouter un membre</h2><label className="label">Nom<input className="input" required value={memberName} onChange={(e) => setMemberName(e.target.value)} /></label>
+        <label className="label">E-mail<input type="email" className="input" required value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} /></label>
+        <label className="label">Téléphone pour les alertes SMS (facultatif)<input type="tel" className="input" value={memberPhone} placeholder="+212…" onChange={(e) => setMemberPhone(e.target.value)} /></label>
+        <label className="label">Mot de passe initial<input type="password" className="input" required minLength={12} value={memberPassword} onChange={(e) => setMemberPassword(e.target.value)} /></label>
+        <label className="label">Rôle<select className="select" value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>{["reader", "agent", "senior", "admin"].map((r) => <option key={r}>{r}</option>)}</select></label>
+        <div className="dialog-foot"><button type="button" className="btn btn-secondary" onClick={() => { setNewMember(false); setMemberPassword(""); }}>Annuler</button><button type="submit" className="btn btn-primary">Créer</button></div>
+      </form></div> : null}
     </div>
   );
 }

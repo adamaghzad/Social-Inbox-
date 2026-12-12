@@ -3,8 +3,8 @@
    décision Oui/Non, application réversible, annulation. */
 
 import { useEffect, useRef, useState } from "react";
-import { reclass, state, emit, useTick, type CheckRow } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { reclass, state, emit, useTick, refresh, applyJob as updateJob, type CheckRow } from "@/lib/store";
+import { post, perform, type RemoteJob } from "@/lib/api";
 import { I, spinner } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
 
@@ -38,21 +38,12 @@ export default function ReclassifyPage() {
 
   async function startJob() {
     if (job.phase === "running") return;
-    job.phase = "running"; job.progress = 0; job.count = 0; job.applied = false;
-    emit();
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      job.progress = 1; job.count = reclass.total; job.phase = "done";
-      emit();
-      toast("ok", "Confirmation IA terminée", "1 840 messages analysés — en attente de votre validation.");
-      return;
-    }
-    await mockApi.runReclassification((p, n) => {
-      job.progress = p; job.count = n; emit();
+    await perform(async () => {
+      const category = state.categories.find((c) => c.id === state.catSel) || state.categories[0];
+      if (!category) { toast("warn", "Créez une catégorie d’abord"); return; }
+      const res = await post<{ id: string }>(`/categories/${category.id}/reclassify`); reclass.jobId = res.id;
+      await refresh(); toast("ok", "Reclassement lancé", "Progression persistée et diffusée en temps réel.");
     });
-    job.phase = "done"; job.progress = 1; job.count = reclass.total;
-    emit();
-    toast("ok", "Confirmation IA terminée",
-      `${counts.sure} sûrs · ${counts.check} à vérifier · ${counts.rejected.toLocaleString("fr-FR")} rejetés — rien n'est encore appliqué.`);
   }
 
   useEffect(() => {
@@ -63,40 +54,21 @@ export default function ReclassifyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function undoJob() {
-    if (job.phase === "idle" && !job.auto) { toast("info", "Aucun reclassement à annuler"); return; }
-    reclass.counts.sure = 41;
-    reclass.counts.check = 22;
-    reclass.counts.rejected = 1185;
-    reclass.tabs.check.forEach((r) => { r.verdict = null; });
-    state.job = { phase: "idle", auto: false, progress: 0, count: 0, applied: false };
-    started.current = false;
-    emit();
-    toast("warn", "Reclassement annulé", "Historique restauré — 0 message modifié.");
+  async function undoJob() {
+    if (!reclass.jobId) return;
+    await perform(async () => { const res = await post<RemoteJob>(`/jobs/${reclass.jobId}/cancel`); updateJob(res); await refresh(); toast("warn", "Reclassement annulé", `${res.rollback_conflicts} conflits conservés pour vérification.`); });
   }
 
   async function applyJob() {
     if (job.phase !== "done" || applying) return;
     setApplying(true);
-    await mockApi._wait(800);
+    await perform(async () => { const res = await post<RemoteJob>(`/jobs/${reclass.jobId}/apply`); updateJob(res); await refresh(); toast("ok", "Reclassement appliqué", `${res.conflicts} conflits conservés — aucun ancien message envoyé.`); });
     setApplying(false);
-    const n = reclass.counts.sure;
-    job.phase = "applied"; job.applied = true;
-    const cat = state.categories.find((c) => c.id === "stage");
-    if (cat) cat.count = n;
-    emit();
-    toast("ok", `${n} messages reclassés dans « Demande de stage »`, "Annulable depuis l'historique · extraction des CV en file d'attente.");
   }
 
   function verdict(row: CheckRow, v: string) {
     if (row.verdict) return;
-    row.verdict = v;
-    if (v === "oui") { reclass.counts.check--; reclass.counts.sure++; }
-    else { reclass.counts.check--; reclass.counts.rejected++; }
-    emit();
-    toast(v === "oui" ? "ok" : "warn",
-      v === "oui" ? "Confirmé — passage dans Sûrs" : "Rejeté — reste dans sa catégorie d'origine",
-      row.from);
+    void perform(async () => { const res = await post<RemoteJob>(`/jobs/${reclass.jobId}/review`, { decisions: [{ id: row.id, accept: v === "oui" }] }); updateJob(res); toast("ok", "Décision enregistrée", row.from); });
   }
 
   const tab = state.reclassTab;
@@ -108,20 +80,21 @@ export default function ReclassifyPage() {
         <div>
           <h1>Reclassement</h1>
           <div className="sub">
-            Catégorie <strong>{reclass.category}</strong> · job <code>{reclass.jobId}</code> · 1 840 messages de l&apos;historique
+            Catégorie <strong>{reclass.category || "à sélectionner"}</strong> · job <code>{reclass.jobId || "aucun"}</code> · {reclass.total} messages de l&apos;historique
           </div>
         </div>
         {job.phase === "idle" && !job.auto ? (
           <button className="btn btn-primary" id="launchJob" onClick={startJob}>Lancer le reclassement</button>
         ) : null}
       </div>
+      {reclass.error ? <div className="callout" role="alert">Analyse interrompue : {reclass.error}. La progression est conservée.</div> : null}
 
       <div className="card progress-card" style={{ marginBottom: 20 }}>
         <div className="progress-top">
           <div>
             <div className="label">Progression</div>
             <div className="p-count" id="jobCount">
-              {job.count.toLocaleString("fr-FR")} / 1 840 messages analysés
+              {job.count.toLocaleString("fr-FR")} / {reclass.total.toLocaleString("fr-FR")} messages analysés
             </div>
           </div>
           <div style={{ textAlign: "right" }}>

@@ -2,8 +2,8 @@
 /* Écran 2 — Risque et politiques : 4 niveaux, règles dures versionnées, distribution, qualité. */
 
 import { useEffect, useState } from "react";
-import { mockApi } from "@/lib/mockApi";
-import { rules, emit, useTick } from "@/lib/store";
+import { post, patch, perform } from "@/lib/api";
+import { rules, emit, useTick, dashboard, refresh } from "@/lib/store";
 import type { HardRule } from "@/lib/types";
 import { riskPill, Meter, I } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
@@ -25,8 +25,7 @@ function RuleRow({ r }: { r: HardRule }) {
           aria-checked={r.on}
           aria-label={`Activer la règle : ${r.cond}`}
           onClick={() => {
-            r.on = !r.on; emit();
-            toast(r.on ? "ok" : "warn", `Règle ${r.on ? "activée" : "désactivée"}`, `${r.cond} → ${r.to} · version R-14 écrite dans l'audit.`);
+            void perform(async () => { await patch(`/risk/rules/${r.id}`, { enabled: !r.on }); await refresh(); toast("ok", "Règle enregistrée", "La modification est journalisée."); });
           }}
         />
       </td>
@@ -37,8 +36,8 @@ function RuleRow({ r }: { r: HardRule }) {
 export default function RiskPage() {
   useTick();
   const toast = useToast();
-  const pol = mockApi.riskPolicies as { level: string; validation: string; auto: string; delay: string; alerts: string }[];
-  const st = mockApi.riskStats as {
+  const pol = dashboard.riskPolicies as { level: string; validation: string; auto: string; delay: string; alerts: string }[];
+  const st = dashboard.riskStats as {
     distribution: { level: string; pct: number }[];
     quality: { k: string; v: string }[];
   };
@@ -54,15 +53,16 @@ export default function RiskPage() {
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [st]);
 
-  function addRule() {
+  async function addRule() {
     const c = cond.trim();
     if (!c) { toast("err", "La condition est vide"); return; }
-    const rule: HardRule = { id: `r${rules.length + 1}`, cond: c, to, on: true };
-    rules.push(rule); emit();
-    setCond(""); setShowForm(false);
-    toast("ok", "Règle ajoutée", `${c} → ${to} · s'applique à l'analyse dès maintenant.`);
+    await perform(async () => {
+      const terms = c.replace(/^.*?:/, "").split(",").map((s) => s.trim()).filter(Boolean);
+      await post("/risk/rules", { condition: c, terms, minimum: ["Faible", "Moyen", "Élevé", "Critique"].indexOf(to), enabled: true });
+      await refresh(); setCond(""); setShowForm(false); toast("ok", "Règle ajoutée", `${c} → ${to}`);
+    });
   }
 
   return (
@@ -108,7 +108,7 @@ export default function RiskPage() {
       <div className="grid two-col" style={{ gridTemplateColumns: "1.35fr 1fr", alignItems: "start" }}>
         <div style={{ animationDelay: "240ms" }}>
           <div className="sec-title">
-            Règles dures <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— version R-13 · audité</span>
+            Règles dures <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>— versions conservées dans l&apos;audit</span>
           </div>
           <div className="tbl-wrap">
             <table className="tbl">

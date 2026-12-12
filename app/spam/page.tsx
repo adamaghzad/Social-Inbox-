@@ -2,7 +2,8 @@
 /* Écran 3 — Suspects et spam : KPIs, onglets, actions, liste noire, réglages. */
 
 import { useState } from "react";
-import { spam, emit, useTick } from "@/lib/store";
+import { spam, emit, useTick, refresh } from "@/lib/store";
+import { post, request, perform } from "@/lib/api";
 import type { SpamRow } from "@/lib/types";
 import { I, ChTag, scoreCls } from "@/lib/ui";
 import { useToast } from "@/components/Toasts";
@@ -37,36 +38,14 @@ export default function SpamPage() {
     const tr = btn.closest("tr") as HTMLElement | null;
     if (!tr) return;
     const id = tr.dataset.row!;
-    const list = spam.lists[tab];
-    const i = list.findIndex((x) => x.id === id);
-    if (i === -1) return;
-    const row = list[i];
-    const c = spam.counters;
-    if (act === "legit") {
-      list.splice(i, 1);
-      if (tab === "suspects") c.suspects = Math.max(0, c.suspects - 1);
-      if (tab === "spam") { c.blocked = Math.max(0, c.blocked - 1); c.rail = Math.max(0, c.rail - 1); }
-      if (tab === "quarantine") c.quarantine = Math.max(0, c.quarantine - 1);
-      emit();
-      toast("ok", "Marqué légitime", `${row.from} — correction enregistrée pour le jeu d'apprentissage.`);
-    } else {
-      const dom = row.from.replace(/^@/, "").split(/[ /]/)[0];
-      if (spam.blocklist.indexOf(dom) === -1) spam.blocklist.push(dom);
-      list.splice(i, 1);
-      if (tab === "suspects") c.suspects = Math.max(0, c.suspects - 1);
-      if (tab === "quarantine") c.quarantine = Math.max(0, c.quarantine - 1);
-      emit();
-      toast("warn", "Expéditeur bloqué", `${dom} — ajouté à la liste noire.`);
-    }
+    void perform(async () => { await post(`/spam/${id}/review`, { action: act }); await refresh(); toast("ok", act === "legit" ? "Marqué légitime" : "Expéditeur bloqué", "Décision enregistrée côté serveur."); });
   }
 
   function addBlock() {
     const v = blInput.trim().toLowerCase();
     if (!v) { toast("warn", "Entrez un domaine à bloquer"); return; }
     if (spam.blocklist.indexOf(v) !== -1) { toast("info", "Déjà présent dans la liste noire", v); return; }
-    spam.blocklist.push(v);
-    setBlInput(""); emit();
-    toast("ok", "Ajouté à la liste noire", `${v} — bloqué à l'ingestion.`);
+    void perform(async () => { await post("/spam/lists", { kind: "block", value: v }); await refresh(); setBlInput(""); toast("ok", "Ajouté à la liste noire", v); });
   }
 
   const c = spam.counters;
@@ -81,8 +60,8 @@ export default function SpamPage() {
       </div>
 
       <div className="kpis">
-        <Kpi label="Spam bloqués aujourd'hui" val={c.blocked} note="modèle + règles déterministes" delay={0} />
-        <Kpi label="Suspects à vérifier" val={c.suspects} note="seuil 50 – 84" delay={60} />
+        <Kpi label="Spam bloqués" val={c.blocked} note="règles et modèle local si configuré" delay={0} />
+        <Kpi label="Suspects à vérifier" val={c.suspects} note="score de 45 à 79" delay={60} />
         <Kpi label="Faux positifs" val={c.fp} note="sur les 7 derniers jours" delay={120} />
         <Kpi label="Phishing en quarantaine" val={c.quarantine} note="liens neutralisés" delay={180} />
       </div>
@@ -154,10 +133,7 @@ export default function SpamPage() {
                 <button
                   aria-label={`Retirer ${d} de la liste noire`}
                   onClick={() => {
-                    const i = spam.blocklist.indexOf(d);
-                    if (i > -1) spam.blocklist.splice(i, 1);
-                    emit();
-                    toast("info", "Domaine retiré de la liste noire", d);
+                    void perform(async () => { const rows = await request<{ id: string; kind: string; value: string }[]>("/spam/lists"); const row = rows.find((r) => r.kind === "block" && r.value === d); if (row) await request(`/spam/lists/${row.id}`, { method: "DELETE" }); await refresh(); toast("info", "Domaine retiré de la liste noire", d); });
                   }}
                 >
                   ×
@@ -182,11 +158,7 @@ export default function SpamPage() {
               <input
                 type="checkbox"
                 checked={(spam.settings as Record<string, boolean>)[s.id]}
-                onChange={(e) => {
-                  (spam.settings as Record<string, boolean>)[s.id] = e.target.checked;
-                  emit();
-                  toast("ok", "Paramètre enregistré", e.target.checked ? "Activé pour toute l'organisation." : "Désactivé pour toute l'organisation.");
-                }}
+                disabled title="Protection obligatoire côté serveur"
               />
               <span>{s.label}<span className="s-note">{s.note}</span></span>
             </label>
