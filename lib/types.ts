@@ -11,13 +11,30 @@ export type MsgStatus =
 export type Phase = "skel" | "score" | "typing" | "ready" | undefined;
 
 export interface Attachment {
+  id?: string;
+  av_status?: string;
+  error?: string | null;
   type: "photo" | "pdf" | string;
   name: string;
   meta: string;
   extracted?: string;
 }
 
+export interface ApprovedTemplate {
+  name: string;
+  language: string;
+  text: string;
+  components: unknown[];
+  parts?: { type: string; text: string }[];
+}
+
 export interface Draft {
+  template?: ApprovedTemplate | null;
+  origin?: "manual" | "ai";
+  id?: string | null;
+  version?: number;
+  status?: string;
+  missing?: string[];
   confidence: number;
   text: string;
   alt: string;
@@ -32,6 +49,10 @@ export interface Analysis {
 }
 
 export interface Message {
+  conversation_id?: string;
+  approvedTemplates?: ApprovedTemplate[];
+  serviceWindowUntil?: string;
+  processingError?: string | null;
   id: string;
   sender: string;
   contact: string;
@@ -54,6 +75,8 @@ export interface Message {
 }
 
 export interface Category {
+  version?: number;
+  assignee_id?: string | null;
   id: string;
   name: string;
   count: number;
@@ -79,6 +102,7 @@ export interface SpamRow {
 }
 
 export interface Candidate {
+  message_id?: string;
   id: string;
   name: string;
   school: string;

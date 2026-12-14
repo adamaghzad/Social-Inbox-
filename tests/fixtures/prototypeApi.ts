@@ -1,5 +1,5 @@
 /* mockApi — la forme exacte d'une vraie API (remplaçable par des appels HTTP). */
-import type { Message, Category, Candidate, SpamRow, HardRule } from "./types";
+import type { Message, Category, Candidate, SpamRow, HardRule } from "../../lib/types";
 
 type Loose = Record<string, any>;
 export const mockApi = {

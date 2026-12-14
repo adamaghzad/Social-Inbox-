@@ -1,0 +1,33 @@
+{$INBOX_HOST} {
+  request_body {
+    max_size 22MB
+  }
+  @admin {
+    path /api/v1/accounts* /api/v1/team* /api/v1/risk* /api/v1/categories* /api/v1/knowledge* /api/v1/privacy* /api/v1/audit* /api/v1/outbox* /channels* /risk* /categories*
+    not remote_ip private_ranges 100.64.0.0/10
+  }
+  respond @admin "Accès administrateur réservé au VPN" 403
+  handle /api/* {
+    reverse_proxy api:8000 {
+      flush_interval -1
+    }
+  }
+  handle {
+    reverse_proxy frontend:3000
+  }
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options nosniff
+    X-Frame-Options DENY
+    Referrer-Policy same-origin
+  }
+}
+
+{$FILES_HOST} {
+  @read method GET HEAD
+  handle @read {
+    reverse_proxy minio:9000
+  }
+  respond 405
+  header X-Content-Type-Options nosniff
+}

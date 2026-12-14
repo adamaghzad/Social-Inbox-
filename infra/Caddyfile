@@ -1,0 +1,27 @@
+:80 {
+  request_body {
+    max_size 22MB
+  }
+  handle /api/* {
+    reverse_proxy api:8000 {
+      flush_interval -1
+    }
+  }
+  handle /health/* {
+    reverse_proxy api:8000
+  }
+  handle /docs* {
+    reverse_proxy api:8000
+  }
+  handle /openapi.json {
+    reverse_proxy api:8000
+  }
+  handle {
+    reverse_proxy frontend:3000
+  }
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy same-origin
+    X-Frame-Options DENY
+  }
+}

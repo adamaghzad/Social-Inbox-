@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "social-inbox-backend"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.121,<1", "uvicorn[standard]>=0.34,<1", "sqlalchemy>=2.0.36,<2.1",
+  "alembic>=1.14,<2", "psycopg[binary]>=3.2,<4", "pgvector>=0.3,<1",
+  "pydantic-settings>=2.7,<3", "argon2-cffi>=23.1", "cryptography>=44",
+  "httpx>=0.28,<1", "celery[redis]>=5.4,<6", "boto3>=1.35,<2",
+  "python-multipart>=0.0.20", "pymupdf>=1.25,<2", "python-docx>=1.1,<2",
+  "openpyxl>=3.1,<4", "pyotp>=2.9,<3", "google-auth[requests]>=2.37,<3",
+  "scikit-learn>=1.6,<2", "prometheus-client>=0.21,<1"
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.3,<10", "pytest-cov>=6,<8"]
+discovery = ["umap-learn>=0.5", "hdbscan>=0.8"]
+evaluation = ["mlflow>=2.19,<4"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = ["postgres: requires real PostgreSQL"]
+
+[tool.coverage.run]
+source = ["app.services"]
+
+[tool.coverage.report]
+show_missing = true

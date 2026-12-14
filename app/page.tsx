@@ -8,8 +8,7 @@ import { state, syncAuthFromStorage } from "@/lib/store";
 export default function Home() {
   const router = useRouter();
   useEffect(() => {
-    syncAuthFromStorage();
-    router.replace(state.authed ? "/inbox" : "/login");
+    void syncAuthFromStorage().then(() => router.replace(state.authed ? "/inbox" : "/login"));
   }, [router]);
 
   return (

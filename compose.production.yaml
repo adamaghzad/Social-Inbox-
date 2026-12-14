@@ -1,0 +1,16 @@
+# Requires Docker Compose 2.24.4+ for !override.
+services:
+  minio:
+    ports: !reset []
+  proxy:
+    ports: !override ["80:80", "443:443", "443:443/udp"]
+    environment:
+      INBOX_HOST: ${INBOX_HOST:?Set INBOX_HOST}
+      FILES_HOST: ${FILES_HOST:?Set FILES_HOST}
+    volumes: !override
+      - ./infra/Caddyfile.production:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:

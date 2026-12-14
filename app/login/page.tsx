@@ -1,11 +1,10 @@
 "use client";
-/* Écran 9 — Login : split-screen moderne, panneau de marque animé + carte de connexion.
-   Auth simulée via mockApi (latence réseau) ; session locale, sans backend. */
+/* Connexion par session serveur, avec TOTP optionnel. */
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { mockApi } from "@/lib/mockApi";
-import { setAuthed, REDUCE } from "@/lib/store";
+import { api } from "@/lib/api";
+import { refresh, connectEvents, REDUCE, dashboard } from "@/lib/store";
 import { useToast } from "@/components/Toasts";
 import { I } from "@/lib/ui";
 
@@ -55,8 +54,10 @@ function MsLogo() {
 export default function LoginPage() {
   const router = useRouter();
   const toast = useToast();
-  const [email, setEmail] = useState(mockApi.demoCreds.email);
-  const [pwd, setPwd] = useState(mockApi.demoCreds.password);
+  const [email, setEmail] = useState("");
+  const [pwd, setPwd] = useState("");
+  const [totp, setTotp] = useState("");
+  const [remember, setRemember] = useState(true);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -76,13 +77,16 @@ export default function LoginPage() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { fail("Adresse e-mail invalide."); return; }
     if (pwd.length < 6) { fail("Le mot de passe doit contenir au moins 6 caractères."); return; }
     setBusy(true);
-    const res = await mockApi.login(email, pwd);
+    try {
+      await api.login(email, pwd, totp, remember);
+      await refresh(); connectEvents();
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Service indisponible."); setBusy(false); return;
+    }
     setBusy(false);
-    if (!res.ok) { fail(res.error || "Identifiants incorrects."); return; }
     setDone(true);
     window.setTimeout(() => {
-      setAuthed(true);
-      router.replace("/inbox");
+      router.replace(dashboard.user?.role === "reader" ? "/stats" : "/inbox");
     }, REDUCE ? 0 : 700);
   }
 
@@ -93,9 +97,9 @@ export default function LoginPage() {
   ];
 
   const stats = [
-    { v: "1 284", l: "messages traités ce mois" },
-    { v: "72 %", l: "classés automatiquement" },
-    { v: "4", l: "canaux connectés" },
+    { v: "4", l: "canaux pris en charge" },
+    { v: "100 %", l: "validation humaine" },
+    { v: "24 h", l: "suivi des conversations" },
   ];
 
   return (
@@ -139,7 +143,7 @@ export default function LoginPage() {
               </div>
             ))}
           </div>
-          <div className="lp-legal">© 2026 Atlas Maroc · Démonstration — aucune donnée réelle.</div>
+          <div className="lp-legal">© 2026 Social Inbox · Espace de travail sécurisé</div>
         </div>
       </aside>
 
@@ -159,7 +163,7 @@ export default function LoginPage() {
 
           <div className="lp-demo" style={{ animationDelay: "240ms" }}>
             <span className="live-dot" aria-hidden="true" />
-            Compte de démonstration <strong>pré-rempli</strong> — cliquez simplement sur « Se connecter ».
+            Utilisez le compte créé par votre administrateur.
           </div>
 
           <label className="label lp-lbl" htmlFor="loginEmail" style={{ animationDelay: "300ms" }}>
@@ -217,17 +221,20 @@ export default function LoginPage() {
 
           <div className="lp-row" style={{ animationDelay: "480ms" }}>
             <label className="check-line">
-              <input type="checkbox" defaultChecked aria-label="Rester connecté" />
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} aria-label="Rester connecté" />
               <span>Rester connecté</span>
             </label>
             <button
               type="button"
               className="lp-link"
-              onClick={() => toast("info", "Mot de passe oublié", "Fonction désactivée en démonstration.")}
+              onClick={() => toast("info", "Mot de passe oublié", "Contactez l'administrateur de votre organisation.")}
             >
               Mot de passe oublié ?
             </button>
           </div>
+
+          <label className="label lp-lbl" htmlFor="loginTotp">Code de double authentification (si activé)</label>
+          <input id="loginTotp" className="input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={totp} onChange={(e) => setTotp(e.target.value)} />
 
           <div className={`lp-err${err ? " show" : ""}`} role="alert" aria-live="polite">
             {I.err()}
@@ -256,21 +263,21 @@ export default function LoginPage() {
             <button
               type="button"
               className="btn btn-secondary lp-sso-btn"
-              onClick={() => toast("info", "SSO Google (démonstration)", "La fédération d'identités sera branchée côté serveur.")}
+              disabled title="SSO non configuré"
             >
               <GoogleG /> Continuer avec Google
             </button>
             <button
               type="button"
               className="btn btn-secondary lp-sso-btn"
-              onClick={() => toast("info", "SSO Microsoft (démonstration)", "La fédération d'identités sera branchée côté serveur.")}
+              disabled title="SSO non configuré"
             >
               <MsLogo /> Continuer avec Microsoft
             </button>
           </div>
 
           <p className="lp-foot" style={{ animationDelay: "680ms" }}>
-            Session simulée localement — aucune donnée n&apos;est transmise à un serveur.
+            Session sécurisée par cookie · droits vérifiés côté serveur.
           </p>
         </form>
       </main>

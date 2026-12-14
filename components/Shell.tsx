@@ -4,7 +4,8 @@
    - ailleurs → rail + vue, avec garde d'authentification (splash pendant la synchro). */
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { state, emit, syncAuthFromStorage, useTick } from "@/lib/store";
+import { state, setAuthed, syncAuthFromStorage, useTick, dashboard } from "@/lib/store";
+import { useToast } from "./Toasts";
 import Rail from "./Rail";
 
 function BootSplash() {
@@ -30,16 +31,30 @@ export default function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [ready, setReady] = useState(false);
+  const toast = useToast();
   useTick();
 
   useEffect(() => {
-    syncAuthFromStorage();
-    setReady(true);
+    void syncAuthFromStorage().finally(() => setReady(true));
   }, []);
 
   useEffect(() => {
     if (ready && !state.authed && pathname !== "/login") router.replace("/login");
-  }, [ready, pathname, router]);
+  }, [ready, pathname, router, state.authed]);
+
+  useEffect(() => {
+    const expired = () => { setAuthed(false); router.replace("/login"); };
+    const failed = (event: Event) => toast("err", "Action impossible", (event as CustomEvent<string>).detail);
+    const notify = (event: Event) => toast("info", (event as CustomEvent<string>).detail === "message.received" ? "Nouveau message reçu" : "Alerte de risque ou de délai", "La boîte est actualisée en temps réel.");
+    window.addEventListener("session-expired", expired);
+    window.addEventListener("api-error", failed);
+    window.addEventListener("inbox-notification", notify);
+    return () => { window.removeEventListener("session-expired", expired); window.removeEventListener("api-error", failed); window.removeEventListener("inbox-notification", notify); };
+  }, [router, toast]);
+
+  useEffect(() => {
+    if (ready && state.authed && dashboard.user?.role === "reader" && pathname !== "/stats") router.replace("/stats");
+  }, [ready, pathname, router, state.authed]);
 
   if (pathname === "/login") return <LoginShell>{children}</LoginShell>;
   if (!ready || !state.authed) return <BootSplash />;
@@ -47,7 +62,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="app">
       <Rail />
-      <main className="main" id="view" tabIndex={-1}>{children}</main>
+      <main className="main" id="view" tabIndex={0}>{children}</main>
     </div>
   );
 }

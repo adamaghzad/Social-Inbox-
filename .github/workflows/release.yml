@@ -1,0 +1,80 @@
+name: manual-release
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target protected environment
+        type: choice
+        options: [staging, production]
+        required: true
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  images:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      prefix: ${{ steps.names.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: names
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}/social-inbox-api:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}/social-inbox-frontend:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/minio.Dockerfile
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}/social-inbox-minio:${{ github.sha }}
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      IMAGE_PREFIX: ${{ needs.images.outputs.prefix }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned SSH identity
+        shell: bash
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Upload reviewed runtime configuration
+        run: |
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" 'mkdir -p /srv/social-inbox/infra'
+          scp compose.yaml compose.production.yaml compose.release.yaml "$DEPLOY_USER@$DEPLOY_HOST:/srv/social-inbox/"
+          scp infra/Caddyfile.production "$DEPLOY_USER@$DEPLOY_HOST:/srv/social-inbox/infra/"
+      - name: Deploy immutable images
+        run: |
+          ssh "$DEPLOY_USER@$DEPLOY_HOST" "cd /srv/social-inbox && IMAGE_PREFIX='$IMAGE_PREFIX' IMAGE_TAG='$IMAGE_TAG' docker compose -f compose.yaml -f compose.production.yaml -f compose.release.yaml pull && IMAGE_PREFIX='$IMAGE_PREFIX' IMAGE_TAG='$IMAGE_TAG' docker compose -f compose.yaml -f compose.production.yaml -f compose.release.yaml up -d --wait"
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519

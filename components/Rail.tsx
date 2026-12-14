@@ -2,8 +2,8 @@
 /* Rail de navigation — compteurs live, pastille « 4 canaux en ligne », déconnexion. */
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useTick, pendingCount, spam, setAuthed } from "@/lib/store";
-import { mockApi } from "@/lib/mockApi";
+import { useTick, pendingCount, spam, setAuthed, state, dashboard } from "@/lib/store";
+import { api, perform } from "@/lib/api";
 import { I } from "@/lib/ui";
 
 function PowerIcon() {
@@ -17,7 +17,7 @@ function PowerIcon() {
 }
 
 async function logout(push: (href: string) => void) {
-  await mockApi.logout();
+  await api.logout();
   setAuthed(false);
   push("/login");
 }
@@ -63,9 +63,9 @@ export default function Rail() {
         <span className="brand-mark" aria-hidden="true">SI</span>
         <span className="brand-name">Social<span className="brand-accent">Inbox</span></span>
       </div>
-      <div className="live"><span className="live-dot" aria-hidden="true" />4 canaux en ligne</div>
+      <div className="live"><span className="live-dot" aria-hidden="true" />{dashboard.channels.filter((c) => c.enabled).length} canaux configurés</div>
       <ul className="nav">
-        {NAV.map((n) => (
+        {NAV.filter((n) => dashboard.user?.role !== "reader" || n.id === "stats").map((n) => (
           <li key={n.id}>
             <Link
               href={`/${n.id}`}
@@ -76,24 +76,24 @@ export default function Rail() {
               <span className="txt">{n.label}</span>
               {n.cnt === "inbox" ? <Counter kind="inbox" val={pending} hot /> : null}
               {n.cnt === "spam" ? <Counter kind="spam" val={spam.counters.rail} spamHot /> : null}
-              {n.cnt === "cand" ? <Counter kind="cand" val={63} /> : null}
+              {n.cnt === "cand" ? <Counter kind="cand" val={state.candidates.length} /> : null}
             </Link>
           </li>
         ))}
       </ul>
       <div className="rail-foot">
         <div className="user">
-          <div className="avatar" aria-hidden="true">AK</div>
+          <div className="avatar" aria-hidden="true">{dashboard.user?.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</div>
           <div className="user-meta">
-            <div className="user-name">Amine Khaldi</div>
-            <div className="user-role">Admin · Atlas Maroc</div>
+            <div className="user-name">{dashboard.user?.name}</div>
+            <div className="user-role">{dashboard.user?.role} · {dashboard.user?.organization}</div>
           </div>
           <button
             id="logoutBtn"
             className="logout"
             aria-label="Se déconnecter"
             title="Se déconnecter"
-            onClick={() => { void logout((href) => router.replace(href)); }}
+            onClick={() => { void perform(() => logout((href) => router.replace(href))); }}
           >
             <PowerIcon />
           </button>
