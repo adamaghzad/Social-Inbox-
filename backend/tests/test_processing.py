@@ -268,3 +268,30 @@ def test_replayed_erased_telegram_message_cannot_recreate_contact(factory, seede
         contacts = list(db.scalars(select(Contact)))
         assert len(contacts) == 1
         assert contacts[0].name == "[supprimé]" and contacts[0].external_id.startswith("erased:")
+
+def test_risk_shadow_never_changes_authoritative_risk(factory, seeded, make_message, ai, monkeypatch):
+    from app.models import AuditLog
+    import app.providers.risk_shadow as shadow
+    monkeypatch.setattr(shadow, 'compare_risk', lambda *args: 'mismatch')
+    mid = make_message('Mise en demeure urgente', legitimate=False)
+    files = MemoryFiles()
+    with factory.begin() as db:
+        process_message(db, seeded['org'], mid, ai, lambda _: FileProvider(b''), files, files, files)
+        assert db.get(Message, mid).risk == 3
+        assert db.get(Message, mid).status == 'escalated'
+        assert db.scalar(select(AuditLog).where(AuditLog.action == 'risk.shadow_mismatch', AuditLog.resource_id == mid)) is not None
+
+def test_spam_shadow_cannot_override_local_filter(factory, seeded, make_message, monkeypatch):
+    from app.models import AuditLog
+    import app.providers.spam_shadow as shadow
+    monkeypatch.setattr(shadow, 'compare_spam', lambda *args: 'mismatch')
+    class ForbiddenAI:
+        def embed(self, _): raise AssertionError('spam reached AI')
+        def structured(self, *_): raise AssertionError('spam reached AI')
+    mid = make_message('Gagnez crypto casino gratuit', legitimate=False)
+    files = MemoryFiles()
+    with factory.begin() as db:
+        process_message(db, seeded['org'], mid, ForbiddenAI(), lambda _: FileProvider(b''), files, files, files)
+        assert db.get(Message, mid).spam_verdict == 'spam'
+        assert db.scalar(select(Draft).where(Draft.message_id == mid)) is None
+        assert db.scalar(select(AuditLog).where(AuditLog.action == 'spam.shadow_mismatch', AuditLog.resource_id == mid)) is not None

@@ -146,13 +146,79 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+  # Control worker consumes beat's default celery queue. Old queue names stay
+  # active during rollout so tasks already in Redis are not abandoned.
   worker:
     <<: *backend
-    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=2", "-Q", "attachments,classification,sending,celery"]
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "celery"]
+    depends_on:
+      api: { condition: service_healthy }
+  risk-service:
+    <<: *backend
+    profiles: ["risk-shadow"]
+    environment:
+      RISK_SERVICE_TOKEN: ${RISK_SERVICE_TOKEN:-}
+    command: ["uvicorn", "app.microservices.risk:app", "--host", "0.0.0.0", "--port", "8011", "--no-access-log"]
+  spam-service:
+    <<: *backend
+    profiles: ["spam-shadow"]
+    environment:
+      SPAM_SERVICE_TOKEN: ${SPAM_SERVICE_TOKEN:-}
+    command: ["uvicorn", "app.microservices.spam:app", "--host", "0.0.0.0", "--port", "8012", "--no-access-log"]
+  document-service:
+    <<: *backend
+    profiles: ["documents"]
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Run scripts/init_env.py}
+      DOCUMENT_SERVICE_TOKEN: ${DOCUMENT_SERVICE_TOKEN:-}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      WHISPER_MODEL: ${WHISPER_MODEL:-/models/ggml-base.bin}
+      WHISPER_BINARY: ${WHISPER_BINARY:-/opt/whisper/bin/whisper-cli}
+    command: ["uvicorn", "app.microservices.documents:app", "--host", "0.0.0.0", "--port", "8013", "--limit-concurrency", "3", "--no-access-log"]
+    depends_on:
+      clamav: { condition: service_healthy }
+      whisper-init: { condition: service_completed_successfully }
+  worker-ingest:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-}
+      DOCUMENT_SERVICE_TOKEN: ${DOCUMENT_SERVICE_TOKEN:-}
+      SPAM_SHADOW_URL: ${SPAM_SHADOW_URL:-}
+      SPAM_SERVICE_TOKEN: ${SPAM_SERVICE_TOKEN:-}
+      RISK_SHADOW_URL: ${RISK_SHADOW_URL:-}
+      RISK_SERVICE_TOKEN: ${RISK_SERVICE_TOKEN:-}
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=2", "-Q", "attachments"]
     depends_on:
       api: { condition: service_healthy }
       clamav: { condition: service_healthy }
       whisper-init: { condition: service_completed_successfully }
+  worker-intelligence:
+    <<: *backend
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "classification"]
+    depends_on:
+      api: { condition: service_healthy }
+  worker-documents:
+    <<: *backend
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "documents"]
+    depends_on:
+      api: { condition: service_healthy }
+  worker-connectors:
+    <<: *backend
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "connectors"]
+    depends_on:
+      api: { condition: service_healthy }
+  worker-delivery:
+    <<: *backend
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=2", "-Q", "sending"]
+    depends_on:
+      api: { condition: service_healthy }
+  worker-notifications:
+    <<: *backend
+    command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "notifications"]
+    depends_on:
+      api: { condition: service_healthy }
   beat:
     <<: *backend
     command: ["celery", "-A", "app.worker.celery", "beat", "--loglevel=WARNING", "--schedule=/tmp/celerybeat-schedule"]

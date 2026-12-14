@@ -11,7 +11,7 @@ parser.add_argument("--add-missing", action="store_true", help="Add new generate
 arguments = parser.parse_args()
 if target.exists() and not arguments.add_missing:
     raise SystemExit(".env already exists; it was left unchanged")
-values = {"SECRET_KEY": secrets.token_urlsafe(48), "POSTGRES_PASSWORD": secrets.token_hex(24),
+values = {"DOCUMENT_SERVICE_TOKEN": secrets.token_urlsafe(48), "SPAM_SERVICE_TOKEN": secrets.token_urlsafe(48), "RISK_SERVICE_TOKEN": secrets.token_urlsafe(48), "SECRET_KEY": secrets.token_urlsafe(48), "POSTGRES_PASSWORD": secrets.token_hex(24),
           "POSTGRES_MIGRATION_PASSWORD": secrets.token_hex(24), "POSTGRES_RUNTIME_PASSWORD": secrets.token_hex(24),
           "MINIO_ROOT_PASSWORD": secrets.token_urlsafe(32), "MINIO_KMS_SECRET_KEY": "inbox-key:" + base64.b64encode(secrets.token_bytes(32)).decode()}
 content = target.read_text(encoding="utf8") if target.exists() else (root / ".env.example").read_text(encoding="utf8")

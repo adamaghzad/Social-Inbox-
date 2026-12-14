@@ -163,4 +163,7 @@ def get_storage():
 
 
 def get_extractor():
+    if settings().document_service_url:
+        from .document_service import RemoteExtractor
+        return RemoteExtractor()
     return Extractor()

@@ -13,6 +13,21 @@ from .services.jobs import run_reclassification
 from .services.delivery import deliver, recover_uncertain
 from .services.workflow import sweep_sla
 
+# Routing remains compatible with messages already present in the old queues.
+# Each worker uses the existing job/outbox locking and validation implementation.
+JOB_QUEUES = {
+    "process": "attachments",
+    "reclassify": "classification",
+    "discovery": "classification",
+    "extract_cv": "documents",
+    "gmail_sync": "connectors",
+    "gmail_watch": "connectors",
+}
+
+def queue_for_job(kind: str) -> str:
+    # Unknown kinds reach the existing failure path instead of becoming stranded.
+    return JOB_QUEUES.get(kind, "classification")
+
 celery = Celery("social_inbox", broker=settings().redis_url, backend=settings().redis_url)
 celery.conf.update(task_acks_late=True, task_reject_on_worker_lost=True, worker_prefetch_multiplier=1,
                    broker_connection_retry_on_startup=True, task_ignore_result=True,
@@ -31,11 +46,11 @@ def dispatch():
         outbox = list(db.scalars(select(Outbox.id).where(Outbox.status == "queued", Outbox.next_attempt <= now()).limit(100)))
         alerts = list(db.scalars(select(Notification.id).where(Notification.status == "queued", Notification.next_attempt <= now()).limit(100)))
     for identity, kind in jobs:
-        run_job.apply_async(args=[identity], queue="attachments" if kind == "process" else "classification")
+        run_job.apply_async(args=[identity], queue=queue_for_job(kind))
     for identity in outbox:
         send_message.apply_async(args=[identity], queue="sending")
     for identity in alerts:
-        notify.apply_async(args=[identity], queue="sending")
+        notify.apply_async(args=[identity], queue="notifications")
 
 
 @celery.task

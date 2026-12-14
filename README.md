@@ -125,6 +125,20 @@ flowchart LR
 | Modèles locaux | Ollama, BGE-M3, Qwen configurable |
 | Proxy | Caddy |
 
+Les workers spécialisés consomment des files distinctes : ingestion (`attachments`),
+classification (`classification`), extraction historique de CV (`documents`), synchronisation
+Gmail (`connectors`), livraison (`sending`), notifications (`notifications`) et maintenance
+(`celery`). Ils partagent encore le code, l'image Docker et la base : ce sont des **processus
+isolés**, pas encore des microservices autonomes. Le traitement `process` conserve notamment
+les étapes de fichiers, spam, risque et classification dans la même tâche.
+
+Les anciennes files `attachments`, `classification`, `sending` et `celery` restent consommées
+pour ne pas abandonner les tâches déjà publiées. Lors d'une mise à jour, arrêter les anciens
+workers, déployer l'ensemble des nouveaux workers et beat ensemble, puis vérifier les tâches en
+base et les files Redis avant d'activer les canaux. Un retour arrière nécessite de laisser les
+nouvelles files `documents`, `connectors` et `notifications` se vider avant de revenir à l'ancien
+worker. Ne pas purger Redis. Les services de risque et antispam expérimentaux peuvent aussi fonctionner en observation, sans modifier les décisions. L’extraction documentaire peut être déplacée vers un service interne optionnel qui rescane chaque fichier et échoue en mode fermé. Voir `docs/MICROSERVICES.md`.
+
 Les tâches et la file d’envoi sont enregistrées en base. Redis assure leur distribution aux
 workers. Les comptes de migration et d’exécution PostgreSQL sont séparés ; le compte
 d’exécution ne peut pas modifier le schéma ni altérer les historiques immuables.
@@ -183,7 +197,7 @@ Pour travailler sur le frontend, démarrez les services Docker puis lancez Next.
 ```powershell
 npm ci
 $env:PUBLIC_URL = 'http://localhost:3100'
-docker compose up -d api worker beat
+docker compose up -d api worker worker-ingest worker-intelligence worker-documents worker-connectors worker-delivery worker-notifications beat
 $env:API_INTERNAL_URL = 'http://localhost:3000'
 npm run dev -- -p 3100
 ```

@@ -5,6 +5,15 @@ x-image-backend: &image-backend
 services:
   api: *image-backend
   worker: *image-backend
+  risk-service: *image-backend
+  spam-service: *image-backend
+  document-service: *image-backend
+  worker-ingest: *image-backend
+  worker-intelligence: *image-backend
+  worker-documents: *image-backend
+  worker-connectors: *image-backend
+  worker-delivery: *image-backend
+  worker-notifications: *image-backend
   beat: *image-backend
   migrate: *image-backend
   storage-init: *image-backend

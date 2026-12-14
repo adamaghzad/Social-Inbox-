@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str = "postgresql+psycopg://inbox:inbox@postgres:5432/inbox"
     redis_url: str = "redis://redis:6379/0"
+    risk_shadow_url: str = ""
+    risk_service_token: str = ""
+    spam_shadow_url: str = ""
+    spam_service_token: str = ""
+    document_service_url: str = ""
+    document_service_token: str = ""
     secret_key: str = Field(min_length=32)
     public_url: str = "http://localhost:3000"
     cookie_secure: bool = False
