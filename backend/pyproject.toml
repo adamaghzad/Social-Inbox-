@@ -27,7 +27,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
-markers = ["postgres: requires real PostgreSQL"]
+markers = ["postgres: requires real PostgreSQL", "stack: requires the running Docker stack (STACK_E2E=1)", "document_service_down: run only while document-service is stopped"]
 
 [tool.coverage.run]
 source = ["app.services"]

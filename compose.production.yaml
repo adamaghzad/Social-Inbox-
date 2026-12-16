@@ -11,6 +11,25 @@ services:
       - ./infra/Caddyfile.production:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+  # Internal services stay opt-in in production: enable the profile and set the URL explicitly.
+  risk-service:
+    profiles: ["risk-shadow"]
+  spam-service:
+    profiles: ["spam-shadow"]
+  document-service:
+    profiles: ["documents"]
+  api:
+    environment:
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-}
+  worker-ingest:
+    environment:
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-}
+      SPAM_SHADOW_URL: ${SPAM_SHADOW_URL:-}
+      RISK_SHADOW_URL: ${RISK_SHADOW_URL:-}
+    depends_on: !override
+      api: { condition: service_healthy }
+      clamav: { condition: service_healthy }
+      whisper-init: { condition: service_completed_successfully }
 volumes:
   caddy-data:
   caddy-config:

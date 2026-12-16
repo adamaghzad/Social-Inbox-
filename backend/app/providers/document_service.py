@@ -4,6 +4,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..config import settings
 from .files import FileFailure
 
+REJECTED = {413, 415, 422}
+
 class Page(BaseModel):
     model_config = ConfigDict(extra='forbid')
     page: int | None
@@ -31,6 +33,9 @@ class RemoteExtractor:
             else:
                 with httpx.Client(timeout=httpx.Timeout(300, connect=5), follow_redirects=False) as client:
                     response = client.post(config.document_service_url.rstrip('/') + '/v1/extract', headers=headers, content=data)
+            if response.status_code in REJECTED:
+                # The service refused the file itself (too large, wrong type, unsafe or unreadable): not an outage.
+                raise FileFailure('document_rejected')
             response.raise_for_status()
             result = Extraction.model_validate(response.json())
             if result.contract_version != '1': raise ValueError('Invalid contract version')

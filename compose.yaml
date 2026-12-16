@@ -137,6 +137,9 @@ services:
     environment:
       <<: *backend-env
       META_WEBHOOK_APPS: ${META_WEBHOOK_APPS:-{}}
+      # Manual uploads use the same isolated extractor as ingestion. Unset = internal service; empty = local extractor.
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL-http://document-service:8013}
+      DOCUMENT_SERVICE_TOKEN: ${DOCUMENT_SERVICE_TOKEN:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -153,21 +156,34 @@ services:
     command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "celery"]
     depends_on:
       api: { condition: service_healthy }
+  # Internal services run by default in development; compose.production.yaml keeps them opt-in.
   risk-service:
     <<: *backend
-    profiles: ["risk-shadow"]
     environment:
       RISK_SERVICE_TOKEN: ${RISK_SERVICE_TOKEN:-}
     command: ["uvicorn", "app.microservices.risk:app", "--host", "0.0.0.0", "--port", "8011", "--no-access-log"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8011/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
   spam-service:
     <<: *backend
-    profiles: ["spam-shadow"]
     environment:
       SPAM_SERVICE_TOKEN: ${SPAM_SERVICE_TOKEN:-}
     command: ["uvicorn", "app.microservices.spam:app", "--host", "0.0.0.0", "--port", "8012", "--no-access-log"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8012/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
   document-service:
     <<: *backend
-    profiles: ["documents"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8013/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
     environment:
       SECRET_KEY: ${SECRET_KEY:?Run scripts/init_env.py}
       DOCUMENT_SERVICE_TOKEN: ${DOCUMENT_SERVICE_TOKEN:-}
@@ -183,17 +199,22 @@ services:
     <<: *backend
     environment:
       <<: *backend-env
-      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL:-}
+      # Unset = internal service; an explicitly empty value disables the call.
+      DOCUMENT_SERVICE_URL: ${DOCUMENT_SERVICE_URL-http://document-service:8013}
       DOCUMENT_SERVICE_TOKEN: ${DOCUMENT_SERVICE_TOKEN:-}
-      SPAM_SHADOW_URL: ${SPAM_SHADOW_URL:-}
+      SPAM_SHADOW_URL: ${SPAM_SHADOW_URL-http://spam-service:8012}
       SPAM_SERVICE_TOKEN: ${SPAM_SERVICE_TOKEN:-}
-      RISK_SHADOW_URL: ${RISK_SHADOW_URL:-}
+      RISK_SHADOW_URL: ${RISK_SHADOW_URL-http://risk-service:8011}
       RISK_SERVICE_TOKEN: ${RISK_SERVICE_TOKEN:-}
     command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=2", "-Q", "attachments"]
     depends_on:
       api: { condition: service_healthy }
       clamav: { condition: service_healthy }
       whisper-init: { condition: service_completed_successfully }
+      # Observe-only services must not block ingestion; extraction stays a hard dependency (it fails closed).
+      risk-service: { condition: service_healthy, required: false }
+      spam-service: { condition: service_healthy, required: false }
+      document-service: { condition: service_healthy }
   worker-intelligence:
     <<: *backend
     command: ["celery", "-A", "app.worker.celery", "worker", "--loglevel=WARNING", "--concurrency=1", "-Q", "classification"]

@@ -47,6 +47,26 @@ test("real session, all eight screens, persisted rule and Excel download", async
   expect(errors).toEqual([]);
 });
 
+test("button labels are not clipped on desktop widths", async ({ page }) => {
+  await login(page);
+  for (const width of [1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const route of ["inbox", "risk", "spam", "categories", "reclassify", "candidates", "stats", "channels"]) {
+      await page.locator(`.nav-item[href='/${route}']`).click();
+      await expect(page).toHaveURL(new RegExp("/" + route + "$"));
+      if (route === "inbox") await expect(page.locator(".reply-bar")).toBeVisible();
+      await page.evaluate(async () => {
+        const finite = document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+        await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
+      });
+      const clipped = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".btn")]
+        .filter((button) => button.offsetParent && button.scrollWidth > button.clientWidth + 1)
+        .map((button) => button.textContent?.trim()));
+      expect(clipped, `${route} at ${width}px`).toEqual([]);
+    }
+  }
+});
+
 test("editing a draft persists and duplicate critical approvals are refused", async ({ page }) => {
   await login(page);
   await page.locator(".chip").filter({ hasText: "Critique" }).click();

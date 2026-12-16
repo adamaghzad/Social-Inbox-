@@ -1,6 +1,9 @@
 import os
 os.environ["SECRET_KEY"] = "fixture-key-only-not-for-deployment-123456789"
 os.environ["DATABASE_URL"] = "sqlite:///./test-bootstrap.db"
+# Unit tests never reach internal services, whatever a developer's .env contains; tests opt in with monkeypatch.
+for name in ("RISK_SHADOW_URL", "SPAM_SHADOW_URL", "DOCUMENT_SERVICE_URL"):
+    os.environ[name] = ""
 
 import pytest
 from fastapi.testclient import TestClient
