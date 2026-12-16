@@ -160,14 +160,14 @@ def process_message(db, org_id, message_id, ai, provider_factory, scanner, stora
     # Only compare in shadow mode: external results never authorize a reply.
     # Minimize metadata and never include content, addresses or list entries in audit.
     from ..providers.spam_shadow import compare_spam
-    shadow = compare_spam(combined, message.sender, message.metadata_, blocked, allowed, unsafe, probability, result)
-    if shadow not in {"disabled", "matched"}:
-        audit(db, org_id, None, "spam.shadow_" + shadow, message.id)
+    spam_shadow = compare_spam(combined, message.sender, message.metadata_, blocked, allowed, unsafe, probability, result)
+    if spam_shadow not in {"disabled", "matched"}:
+        audit(db, org_id, None, "spam.shadow_" + spam_shadow, message.id)
     message.spam_verdict, message.spam_score = result.verdict, result.score
     message.reasons = list(result.reasons)
     if not result.reply_allowed:
         message.status = "quarantine" if result.verdict == "quarantine" else "spam"
-        audit(db, org_id, None, "message.filtered", message.id, verdict=result.verdict)
+        audit(db, org_id, None, "message.filtered", message.id, verdict=result.verdict, spam_shadow=spam_shadow)
         retry_needed = any(attachment.av_status == "error" for attachment in attachments)
         if retry_needed:
             message.processing_error = "attachment_processing_retry_pending"
@@ -220,7 +220,7 @@ def process_message(db, org_id, message_id, ai, provider_factory, scanner, stora
     # No message text, rule contents or service credentials enter audit records.
     from ..providers.risk_shadow import compare_risk
     from .workflow import rule_definitions
-    shadow = compare_risk(message.text, rule_definitions(db, org_id), contact.vip)
-    if shadow not in {"disabled", "matched"}:
-        audit(db, org_id, None, "risk.shadow_" + shadow, message.id)
-    audit(db, org_id, None, "message.analyzed", message.id, risk=message.risk)
+    risk_shadow = compare_risk(message.text, rule_definitions(db, org_id), contact.vip)
+    if risk_shadow not in {"disabled", "matched"}:
+        audit(db, org_id, None, "risk.shadow_" + risk_shadow, message.id)
+    audit(db, org_id, None, "message.analyzed", message.id, risk=message.risk, spam_shadow=spam_shadow, risk_shadow=risk_shadow)

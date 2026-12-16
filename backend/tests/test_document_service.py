@@ -75,3 +75,44 @@ def test_unavailable_document_service_blocks_draft(factory, seeded, make_message
                 assert db.scalar(select(Draft).where(Draft.message_id == mid)) is None
     finally:
         settings.cache_clear()
+
+class RecordingStorage:
+    def __init__(self): self.keys = []
+    def put(self, key, data, mime): self.keys.append(key)
+
+class FailingExtractor:
+    def __init__(self, code): self.code = code
+    def extract(self, data, mime): raise FileFailure(self.code)
+
+def upload_with(api, mid, extractor, storage):
+    from app.main import app
+    from app.providers.files import get_scanner, get_storage
+    app.dependency_overrides[get_scanner] = lambda: Scanner()
+    app.dependency_overrides[get_storage] = lambda: storage
+    app.dependency_overrides[get_extractor] = lambda: extractor
+    Scanner.verdict = 'clean'
+    try:
+        return api.post(f'/api/v1/messages/{mid}/attachments', files={'file': ('note.txt', b'hello', 'text/plain')})
+    finally:
+        for dependency in (get_scanner, get_storage, get_extractor):
+            app.dependency_overrides.pop(dependency, None)
+
+def test_upload_returns_503_when_document_service_unavailable(api, factory, make_message):
+    from sqlalchemy import select
+    from app.models import Attachment, Message
+    mid = make_message()
+    storage = RecordingStorage()
+    response = upload_with(api, mid, FailingExtractor('document_service_unavailable'), storage)
+    assert response.status_code == 503
+    assert storage.keys == []
+    with factory() as db:
+        assert db.scalar(select(Attachment).where(Attachment.message_id == mid)) is None
+        assert db.get(Message, mid).status == 'awaiting_approval'
+
+def test_upload_unsafe_file_still_quarantines(api, factory, make_message):
+    from app.models import Message
+    mid = make_message()
+    response = upload_with(api, mid, FailingExtractor('unsupported_file_signature'), RecordingStorage())
+    assert response.status_code == 201 and response.json()['av_status'] == 'blocked'
+    with factory() as db:
+        assert db.get(Message, mid).status == 'quarantine'

@@ -95,6 +95,41 @@ def send(draft_id: str, data: SendInput, p=Depends(agent), db=Depends(get_db, sc
     return {"id": row.id, "status": row.status, "message": message_view(db, db.get(Message, row.message_id), p.role)}
 
 
+@router.post("/messages/{message_id}/attachments", tags=["attachments"], status_code=201)
+def upload_attachment(message_id: str, file: UploadFile = File(...), p=Depends(agent), db=Depends(get_db, scope="function"), scanner=Depends(get_scanner), storage=Depends(get_storage), extractor=Depends(get_extractor)):
+    # This endpoint adds evidence to the inbound conversation, never bypasses the approved text workflow.
+    import hashlib
+    from ..config import settings
+    from ..providers.files import FileFailure
+    message, conv = workflow.lock_message(db, p.org_id, message_id)
+    workflow.reply_guard(db, message)
+    content = file.file.read(settings().max_attachment_bytes + 1)
+    if not content or len(content) > settings().max_attachment_bytes:
+        raise HTTPException(413, "Fichier vide ou trop volumineux")
+    filename = safe_filename(file.filename or "attachment")
+    status = scanner.scan(content)
+    attachment = Attachment(org_id=p.org_id, message_id=message.id, filename=filename, mime="application/octet-stream", size=len(content),
+                            sha256=hashlib.sha256(content).hexdigest(), av_status=status)
+    db.add(attachment)
+    db.flush()
+    if status == "clean":
+        try:
+            attachment.mime = detected_type(content, filename)
+            # Extract before storing: an unavailable extraction service leaves nothing behind.
+            attachment.extracted_text, attachment.provenance = extractor.extract(content, attachment.mime)
+            attachment.object_key = f"{p.org_id}/{message.id}/{attachment.id}/{attachment.sha256}"
+            storage.put(attachment.object_key, content, attachment.mime)
+        except FileFailure as exc:
+            # An outage is not a property of the file: refuse the upload instead of quarantining the conversation.
+            if str(exc) in {"document_service_unavailable", "document_service_not_configured"}:
+                raise HTTPException(503, "Service d'extraction indisponible, réessayez plus tard") from None
+            attachment.av_status, attachment.error = "blocked", str(exc)
+    if attachment.av_status != "clean":
+        message.spam_verdict, message.status = "quarantine", "quarantine"
+    audit(db, p.org_id, p.user.id, "attachment.uploaded", attachment.id, antivirus=attachment.av_status)
+    return {"id": attachment.id, "av_status": attachment.av_status}
+
+
 @router.post("/messages/{message_id}/{action}", tags=["messages"])
 def message_action(message_id: str, action: str, p=Depends(agent), db=Depends(get_db, scope="function")):
     if action == "assign":
@@ -150,37 +185,6 @@ def attachment_url(attachment_id: str, preview: bool = False, p=Depends(agent), 
         raise HTTPException(422, "Aperçu indisponible pour ce format")
     audit(db, p.org_id, p.user.id, "attachment.download", attachment.id)
     return {"url": storage.signed_url(attachment.object_key, attachment.filename, preview), "expires_in": 120}
-
-
-@router.post("/messages/{message_id}/attachments", tags=["attachments"], status_code=201)
-def upload_attachment(message_id: str, file: UploadFile = File(...), p=Depends(agent), db=Depends(get_db, scope="function"), scanner=Depends(get_scanner), storage=Depends(get_storage), extractor=Depends(get_extractor)):
-    # This endpoint adds evidence to the inbound conversation, never bypasses the approved text workflow.
-    import hashlib
-    from ..config import settings
-    from ..providers.files import FileFailure
-    message, conv = workflow.lock_message(db, p.org_id, message_id)
-    workflow.reply_guard(db, message)
-    content = file.file.read(settings().max_attachment_bytes + 1)
-    if not content or len(content) > settings().max_attachment_bytes:
-        raise HTTPException(413, "Fichier vide ou trop volumineux")
-    filename = safe_filename(file.filename or "attachment")
-    status = scanner.scan(content)
-    attachment = Attachment(org_id=p.org_id, message_id=message.id, filename=filename, mime="application/octet-stream", size=len(content),
-                            sha256=hashlib.sha256(content).hexdigest(), av_status=status)
-    db.add(attachment)
-    db.flush()
-    if status == "clean":
-        try:
-            attachment.mime = detected_type(content, filename)
-            attachment.object_key = f"{p.org_id}/{message.id}/{attachment.id}/{attachment.sha256}"
-            storage.put(attachment.object_key, content, attachment.mime)
-            attachment.extracted_text, attachment.provenance = extractor.extract(content, attachment.mime)
-        except FileFailure as exc:
-            attachment.av_status, attachment.error = "blocked", str(exc)
-    if attachment.av_status != "clean":
-        message.spam_verdict, message.status = "quarantine", "quarantine"
-    audit(db, p.org_id, p.user.id, "attachment.uploaded", attachment.id, antivirus=attachment.av_status)
-    return {"id": attachment.id, "av_status": attachment.av_status}
 
 
 @router.get("/categories", tags=["categories"])

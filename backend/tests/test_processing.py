@@ -280,6 +280,31 @@ def test_risk_shadow_never_changes_authoritative_risk(factory, seeded, make_mess
         assert db.get(Message, mid).risk == 3
         assert db.get(Message, mid).status == 'escalated'
         assert db.scalar(select(AuditLog).where(AuditLog.action == 'risk.shadow_mismatch', AuditLog.resource_id == mid)) is not None
+        analyzed = db.scalar(select(AuditLog).where(AuditLog.action == 'message.analyzed', AuditLog.resource_id == mid))
+        assert analyzed.details['risk_shadow'] == 'mismatch'
+
+def test_analyzed_audit_records_shadow_outcomes(factory, seeded, make_message, ai, monkeypatch):
+    from app.models import AuditLog
+    import app.providers.risk_shadow as risk_shadow
+    import app.providers.spam_shadow as spam_shadow
+    monkeypatch.setattr(risk_shadow, 'compare_risk', lambda *args: 'matched')
+    monkeypatch.setattr(spam_shadow, 'compare_spam', lambda *args: 'matched')
+    mid = make_message("Bonjour, besoin d'aide", legitimate=False)
+    files = MemoryFiles()
+    with factory.begin() as db:
+        process_message(db, seeded['org'], mid, ai, lambda _: FileProvider(b''), files, files, files)
+        analyzed = db.scalar(select(AuditLog).where(AuditLog.action == 'message.analyzed', AuditLog.resource_id == mid))
+        assert analyzed.details['spam_shadow'] == 'matched'
+        assert analyzed.details['risk_shadow'] == 'matched'
+
+def test_filtered_audit_records_spam_shadow(factory, seeded, make_message, ai):
+    from app.models import AuditLog
+    mid = make_message('Gagnez crypto casino gratuit', legitimate=False)
+    files = MemoryFiles()
+    with factory.begin() as db:
+        process_message(db, seeded['org'], mid, ai, lambda _: FileProvider(b''), files, files, files)
+        filtered = db.scalar(select(AuditLog).where(AuditLog.action == 'message.filtered', AuditLog.resource_id == mid))
+        assert filtered.details == {'verdict': 'spam', 'spam_shadow': 'disabled'}
 
 def test_spam_shadow_cannot_override_local_filter(factory, seeded, make_message, monkeypatch):
     from app.models import AuditLog
@@ -295,3 +320,5 @@ def test_spam_shadow_cannot_override_local_filter(factory, seeded, make_message,
         assert db.get(Message, mid).spam_verdict == 'spam'
         assert db.scalar(select(Draft).where(Draft.message_id == mid)) is None
         assert db.scalar(select(AuditLog).where(AuditLog.action == 'spam.shadow_mismatch', AuditLog.resource_id == mid)) is not None
+        filtered = db.scalar(select(AuditLog).where(AuditLog.action == 'message.filtered', AuditLog.resource_id == mid))
+        assert filtered.details['spam_shadow'] == 'mismatch'
