@@ -162,3 +162,8 @@ def test_upload_through_remote_extractor(api, factory, make_message, monkeypatch
         assert response.json()['av_status'] == 'blocked'
     with factory() as db:
         assert db.get(Message, mid).status == message_status
+
+def test_upload_explains_unconfigured_document_service(api, make_message):
+    response = upload_with(api, make_message(), FailingExtractor('document_service_not_configured'), RecordingStorage())
+    assert response.status_code == 503
+    assert response.json()['detail'] == "Service d'extraction non configuré : contactez un administrateur"

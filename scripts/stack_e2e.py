@@ -7,11 +7,18 @@ organization and a disabled account: no messaging provider is contacted and noth
 stay in the development database because audit history is immutable.
 """
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SERVICE_URLS = ("RISK_SHADOW_URL", "SPAM_SHADOW_URL", "DOCUMENT_SERVICE_URL")
+
+
+def disabled_services(environment):
+    """Service URL variables that are empty in worker-ingest's rendered environment."""
+    return [name for name in SERVICE_URLS if not environment.get(name)]
 
 
 def compose(*args, check=True):
@@ -29,6 +36,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-build", action="store_true", help="reuse the current images")
     arguments = parser.parse_args()
+    rendered = subprocess.run(["docker", "compose", "config", "--format", "json"], cwd=ROOT, check=True,
+                              capture_output=True, text=True).stdout
+    disabled = disabled_services(json.loads(rendered)["services"]["worker-ingest"].get("environment", {}))
+    if disabled:
+        print("Disabled by an empty value (probably in .env): " + ", ".join(disabled))
+        print("Remove those lines to use the internal services; an empty value turns a service off.")
+        return 2
     compose("up", "-d", *([] if arguments.no_build else ["--build"]))
     results = {"stack": suite("stack and not document_service_down")}
     compose("stop", "document-service")

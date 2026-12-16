@@ -211,8 +211,9 @@ services:
       api: { condition: service_healthy }
       clamav: { condition: service_healthy }
       whisper-init: { condition: service_completed_successfully }
-      risk-service: { condition: service_healthy }
-      spam-service: { condition: service_healthy }
+      # Observe-only services must not block ingestion; extraction stays a hard dependency (it fails closed).
+      risk-service: { condition: service_healthy, required: false }
+      spam-service: { condition: service_healthy, required: false }
       document-service: { condition: service_healthy }
   worker-intelligence:
     <<: *backend

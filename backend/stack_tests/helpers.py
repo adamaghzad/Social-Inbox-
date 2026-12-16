@@ -20,7 +20,8 @@ def service(name):
     url_var, token_var, path = SERVICES[name]
     url = os.environ.get(url_var, "")
     if not url:
-        pytest.fail(f"{url_var} is empty: the stack suite must run in the worker-ingest container")
+        pytest.fail(f"{url_var} is empty: run the suite in the worker-ingest container, and remove any "
+                    f"'{url_var}=' line from .env (an empty value turns the service off)")
     return url.rstrip("/"), os.environ.get(token_var, ""), path
 
 
@@ -79,3 +80,11 @@ def attachments_of(message_id):
     from app.models import Attachment
     with database.SessionLocal() as db:
         return list(db.scalars(select(Attachment).where(Attachment.message_id == message_id)))
+
+
+def stored_objects(org_id, message_id):
+    """Count objects MinIO holds for one message (keys start with org/message/)."""
+    from app.config import settings
+    from app.providers.files import ObjectStore
+    listing = ObjectStore().client().list_objects_v2(Bucket=settings().s3_bucket, Prefix=f"{org_id}/{message_id}/")
+    return listing.get("KeyCount", 0)

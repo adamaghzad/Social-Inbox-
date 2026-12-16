@@ -121,7 +121,9 @@ def upload_attachment(message_id: str, file: UploadFile = File(...), p=Depends(a
             storage.put(attachment.object_key, content, attachment.mime)
         except FileFailure as exc:
             # An outage is not a property of the file: refuse the upload instead of quarantining the conversation.
-            if str(exc) in {"document_service_unavailable", "document_service_not_configured"}:
+            if str(exc) == "document_service_not_configured":
+                raise HTTPException(503, "Service d'extraction non configuré : contactez un administrateur") from None
+            if str(exc) == "document_service_unavailable":
                 raise HTTPException(503, "Service d'extraction indisponible, réessayez plus tard") from None
             attachment.av_status, attachment.error = "blocked", str(exc)
     if attachment.av_status != "clean":
