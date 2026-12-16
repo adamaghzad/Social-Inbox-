@@ -28,6 +28,16 @@ def test_upload_eicar_is_quarantined(fixture_org, api_client):
     assert load(Message, mid).status == "quarantine"
 
 
+def test_upload_rejected_by_document_service_is_quarantined(fixture_org, api_client):
+    # The extractor allows 50 pages: the service rejects the file itself, which is not an outage to retry.
+    from app.models import Message
+    mid = ingest_processed(fixture_org, LEGITIMATE)
+    response = upload(api_client, mid, "trop-long-e2e.pdf", pdf_bytes("STACK E2E", pages=51), "application/pdf")
+    assert response.status_code == 201, response.text
+    assert response.json()["av_status"] == "blocked"
+    assert load(Message, mid).status == "quarantine"
+
+
 @pytest.mark.document_service_down
 def test_upload_fails_closed_when_service_down(fixture_org, api_client):
     from app.models import Message

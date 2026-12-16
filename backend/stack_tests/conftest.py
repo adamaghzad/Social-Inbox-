@@ -5,6 +5,7 @@ Audit history is immutable, so fixture rows remain in the development database b
 """
 import os
 import time
+from pathlib import Path
 import httpx
 import pytest
 from .helpers import API_URL, SERVICES, service
@@ -12,11 +13,16 @@ from .helpers import API_URL, SERVICES, service
 READY_TIMEOUT = 300
 
 
+HERE = Path(__file__).resolve().parent
+
+
 def pytest_collection_modifyitems(config, items):
+    # This hook sees every collected item in the session: only skip this directory's tests.
     if os.getenv("STACK_E2E") != "1":
         skip = pytest.mark.skip(reason="set STACK_E2E=1 and run inside the Compose network (scripts/stack_e2e.py)")
         for item in items:
-            item.add_marker(skip)
+            if HERE in Path(item.path).resolve().parents:
+                item.add_marker(skip)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -8,6 +8,7 @@ from ..providers.files import ClamAV, Extractor, FileFailure, detected_type
 
 app = FastAPI(title='Social Inbox Document Service', docs_url=None, redoc_url=None, openapi_url=None)
 MAX_BYTES = 20 * 1024 * 1024
+OUTAGES = {'ocr_unavailable', 'transcription_unavailable'}
 SUFFIX = {
     'text/plain': '.txt',
     'application/pdf': '.pdf',
@@ -52,5 +53,12 @@ async def extract(request: Request, authorization: str = Header(default=''), x_d
     try:
         text, provenance = await run_in_threadpool(Extractor().extract, raw, mime)
         return {'contract_version':'1', 'text':text, 'provenance':provenance}
-    except (FileFailure, ValueError, UnicodeError, OSError):
+    except FileFailure as exc:
+        # Only missing OCR/transcription tooling is an outage; other failures describe the file itself.
+        if str(exc) in OUTAGES:
+            raise HTTPException(503, 'Extraction unavailable') from None
+        raise HTTPException(422, 'Document rejected') from None
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, 'Document invalid') from None
+    except OSError:
         raise HTTPException(503, 'Extraction unavailable') from None

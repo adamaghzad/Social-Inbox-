@@ -24,10 +24,11 @@ def service(name):
     return url.rstrip("/"), os.environ.get(token_var, ""), path
 
 
-def pdf_bytes(text):
+def pdf_bytes(text, pages=1):
     import pymupdf
     document = pymupdf.open()
-    document.new_page(width=600, height=200).insert_text((40, 100), text, fontsize=24)
+    for _ in range(pages):
+        document.new_page(width=600, height=200).insert_text((40, 100), text, fontsize=24)
     return document.tobytes()
 
 

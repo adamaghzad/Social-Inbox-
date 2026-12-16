@@ -116,3 +116,49 @@ def test_upload_unsafe_file_still_quarantines(api, factory, make_message):
     assert response.status_code == 201 and response.json()['av_status'] == 'blocked'
     with factory() as db:
         assert db.get(Message, mid).status == 'quarantine'
+
+class RaisingExtractor:
+    code = 'page_limit'
+    def extract(self, data, mime): raise FileFailure(type(self).code)
+
+@pytest.mark.parametrize('code, status', [('page_limit', 422), ('encrypted_or_embedded_document', 422), ('image_dimensions_limit', 422),
+                                          ('extraction_unsupported', 422), ('ocr_unavailable', 503), ('transcription_unavailable', 503)])
+def test_document_service_separates_rejected_files_from_outages(monkeypatch, code, status):
+    monkeypatch.setenv('DOCUMENT_SERVICE_TOKEN', SECRET)
+    monkeypatch.setattr(documents, 'ClamAV', Scanner)
+    monkeypatch.setattr(documents, 'Extractor', RaisingExtractor)
+    Scanner.verdict, RaisingExtractor.code = 'clean', code
+    response = TestClient(documents.app).post('/v1/extract', content=b'hello', headers={'Authorization':'Bearer '+SECRET, 'X-Document-Mime':'text/plain'})
+    assert response.status_code == status
+
+@pytest.mark.parametrize('status, code', [(413, 'document_rejected'), (415, 'document_rejected'), (422, 'document_rejected'),
+                                          (401, 'document_service_unavailable'), (500, 'document_service_unavailable'), (503, 'document_service_unavailable')])
+def test_remote_extractor_maps_rejections_and_outages(monkeypatch, status, code):
+    monkeypatch.setenv('DOCUMENT_SERVICE_URL', 'http://document-service:8013')
+    monkeypatch.setenv('DOCUMENT_SERVICE_TOKEN', SECRET)
+    settings.cache_clear()
+    try:
+        with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status))) as client:
+            with pytest.raises(FileFailure) as failure:
+                RemoteExtractor(client).extract(b'hello', 'text/plain')
+            assert str(failure.value) == code
+    finally:
+        settings.cache_clear()
+
+@pytest.mark.parametrize('service_status, upload_status, message_status', [(422, 201, 'quarantine'), (503, 503, 'awaiting_approval')])
+def test_upload_through_remote_extractor(api, factory, make_message, monkeypatch, service_status, upload_status, message_status):
+    from app.models import Message
+    monkeypatch.setenv('DOCUMENT_SERVICE_URL', 'http://document-service:8013')
+    monkeypatch.setenv('DOCUMENT_SERVICE_TOKEN', SECRET)
+    settings.cache_clear()
+    mid = make_message()
+    try:
+        with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(service_status))) as client:
+            response = upload_with(api, mid, RemoteExtractor(client), RecordingStorage())
+    finally:
+        settings.cache_clear()
+    assert response.status_code == upload_status
+    if upload_status == 201:
+        assert response.json()['av_status'] == 'blocked'
+    with factory() as db:
+        assert db.get(Message, mid).status == message_status
